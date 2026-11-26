@@ -1,0 +1,272 @@
+/* ============================================================
+   Carbonexo — global styles, design tokens, fonts, keyframes
+   Tailwind v3+. darkMode: 'class' (toggle `.dark` on <html>).
+   ============================================================ */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ---- Fonts: loaded via next/font in app/layout.tsx (--font-display/-sans/-mono) ---- */
+
+/* ============================================================
+   THEME TOKENS — Premium Enterprise Color System
+   Palette: Deep Indigo × Emerald × Violet × Amber
+   ============================================================ */
+:root {
+  --bg: #f8f9fc;
+  --surface: #ffffff;
+  --surface2: #f1f3f9;
+  --card: #ffffff;
+  --text: #0f172a;
+  --muted: #64748b;
+  --border: #e2e8f0;
+  --lime: #10b981;
+  --lime-deep: #059669;
+  --lime-soft: #ecfdf5;
+  --blue: #6366f1;
+  --blue-soft: #eef2ff;
+  --danger: #ef4444;
+  --danger-soft: #fef2f2;
+  --ink: #0f172a;
+  --ink-text: #f8fafc;
+  --ink-muted: #94a3b8;
+  --ink-border: rgba(255, 255, 255, 0.1);
+  --shadow: rgba(15, 23, 42, 0.08);
+  --shadow-strong: rgba(15, 23, 42, 0.15);
+  --glow: rgba(0, 0, 0, 0);
+  --glow-a: rgba(16, 185, 129, 0.1);
+  --glow-b: rgba(99, 102, 241, 0.08);
+  --navbg: rgba(248, 249, 252, 0.82);
+  --accent-violet: #8b5cf6;
+  --accent-amber: #f59e0b;
+  --accent-teal: #14b8a6;
+  --accent-rose: #f43f5e;
+  --gradient-start: #10b981;
+  --gradient-end: #6366f1;
+}
+
+.dark {
+  /* Living World: dark Earth and forest. The app chrome sits in the same
+     night the planet does, so landing → app reads as one place. */
+  --bg: #050c0a;
+  --surface: rgba(214, 255, 236, 0.035);
+  --surface2: rgba(214, 255, 236, 0.06);
+  --card: rgba(9, 22, 17, 0.78);
+  --text: #eef6f1;
+  --muted: #93a89d;
+  --border: rgba(190, 255, 225, 0.09);
+  --lime: #34d399;
+  --lime-deep: #6ee7b7;
+  --lime-soft: rgba(52, 211, 153, 0.12);
+  --blue: #818cf8;
+  --blue-soft: rgba(129, 140, 248, 0.12);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.12);
+  --ink: linear-gradient(158deg, #0f2a20, #06140f 78%);
+  --ink-text: #eef6f1;
+  --ink-muted: #93a89d;
+  --ink-border: rgba(255, 255, 255, 0.08);
+  --shadow: rgba(0, 0, 0, 0.5);
+  --shadow-strong: rgba(0, 0, 0, 0.6);
+  --glow: rgba(52, 211, 153, 0.25);
+  --glow-a: rgba(52, 211, 153, 0.13);
+  --glow-b: rgba(47, 127, 159, 0.12);
+  --navbg: rgba(5, 12, 10, 0.86);
+  --accent-violet: #a78bfa;
+  --accent-amber: #fbbf24;
+  --accent-teal: #2dd4bf;
+  --accent-rose: #fb7185;
+  --gradient-start: #34d399;
+  --gradient-end: #818cf8;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  font-family: var(--font-sans), system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  transition: background-color .55s ease, color .4s ease;
+}
+
+/* ---- keyframes ---- */
+@keyframes floatA   { 0%,100% { transform: translateY(0) }       50% { transform: translateY(-14px) } }
+@keyframes floatB   { 0%,100% { transform: translateY(0) rotate(-2deg) }  50% { transform: translateY(-20px) rotate(-2deg) } }
+@keyframes floatC   { 0%,100% { transform: translateY(0) rotate(2.5deg) } 50% { transform: translateY(-16px) rotate(2.5deg) } }
+@keyframes ringdraw { from { stroke-dashoffset: 327 } }
+@keyframes drift     { 0% { transform: translate(0,0) } 33% { transform: translate(30px,-26px) } 66% { transform: translate(-18px,-18px) } 100% { transform: translate(0,0) } }
+@keyframes driftSlow { 0% { transform: translate(0,0) } 50% { transform: translate(-26px,22px) } 100% { transform: translate(0,0) } }
+@keyframes blink     { 0%,80%,100% { opacity:.25; transform: translateY(0) } 40% { opacity:1; transform: translateY(-3px) } }
+@keyframes gradientMove { 0% { background-position:0% 50% } 50% { background-position:100% 50% } 100% { background-position:0% 50% } }
+@keyframes shineSweep   { 0% { transform: translateX(-120%) skewX(-18deg) } 55%,100% { transform: translateX(320%) skewX(-18deg) } }
+@keyframes popIn { from { opacity:0; transform: translateY(8px) scale(.98) } to { opacity:1; transform: translateY(0) scale(1) } }
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+@keyframes pulse-glow {
+  0%, 100% { box-shadow: 0 0 20px rgba(52, 211, 153, 0.15); }
+  50% { box-shadow: 0 0 40px rgba(52, 211, 153, 0.3); }
+}
+@keyframes orbit {
+  0% { transform: rotate(0deg) translateX(6px) rotate(0deg); }
+  100% { transform: rotate(360deg) translateX(6px) rotate(-360deg); }
+}
+
+/* thin themed scrollbars inside scroll regions (chat etc.) */
+.cx-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+.cx-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+.cx-scroll::-webkit-scrollbar-track { background: transparent; }
+
+/* Premium glass card style */
+.glass-card {
+  background: var(--card);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--border);
+}
+
+/* Gradient text utility */
+.gradient-text {
+  background: linear-gradient(135deg, var(--gradient-start), var(--gradient-end));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* Animated gradient border */
+.gradient-border {
+  position: relative;
+}
+.gradient-border::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(135deg, var(--gradient-start), var(--gradient-end), var(--accent-violet));
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0.5;
+  transition: opacity 0.3s;
+}
+.gradient-border:hover::before {
+  opacity: 1;
+}
+
+/* ============================================================
+   Reduced motion — gate decorative/looping motion (README ask).
+   ============================================================ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ============================================================
+   LIVING WORLD TOKENS  (feat/carbonexo-living-world, Phase 1)
+
+   Scene, lighting, depth and motion tokens for the cinematic
+   chapters and the EcoWorld scene.
+
+   These are deliberately theme-INDEPENDENT: a night sky and warm
+   sunlight read the same whether the chrome around them is light
+   or dark, and keeping them flat colours (never gradients) means
+   they stay safe in Tailwind colour utilities — unlike --bg and
+   --ink, which are gradients in .dark and must be applied via
+   `background`. Only the elevation shadows derive from the
+   theme-aware --shadow pair.
+   ============================================================ */
+:root {
+  /* ---- scene palette ---- */
+  --canopy: #0b3b2a;          /* deep forest green — dense vegetation */
+  --canopy-deep: #06251b;     /* forest floor, shadowed mass */
+  --canopy-lit: #1c6b47;      /* sunlit canopy edge */
+  --midnight: #0a1a33;        /* atmospheric midnight blue — upper sky */
+  --midnight-soft: #16325c;   /* horizon blue */
+  --void: #04080c;            /* space behind the planet */
+  --sunlight: #f5c768;        /* warm low sun */
+  --sunlight-deep: #e09a3c;   /* terminator warmth */
+  --mint: #b8e8d4;            /* soft mint — clean air, water highlight */
+  --water: #2f7f9f;           /* ocean body */
+
+  /* ---- lighting ---- */
+  --light-warm: rgba(245, 199, 104, 0.42);
+  --light-cool: rgba(95, 211, 232, 0.26);
+  --light-rim: rgba(184, 232, 212, 0.55);
+  --haze-thin: rgba(168, 186, 196, 0.10);
+  --haze-thick: rgba(142, 148, 150, 0.30);
+  --smog: rgba(120, 110, 96, 0.44);   /* Ch.2 emission haze */
+
+  /* ---- depth / elevation ---- */
+  --elev-1: 0 2px 8px -4px var(--shadow);
+  --elev-2: 0 10px 26px -16px var(--shadow);
+  --elev-3: 0 22px 48px -26px var(--shadow-strong);
+  --elev-4: 0 40px 88px -40px var(--shadow-strong);
+  --depth-near: 0px;          /* parallax plane offsets */
+  --depth-mid: 28px;
+  --depth-far: 64px;
+
+  /* ---- motion: durations ---- */
+  --dur-xs: 120ms;
+  --dur-sm: 220ms;
+  --dur-md: 380ms;
+  --dur-lg: 620ms;
+  --dur-xl: 980ms;
+  --dur-scene: 1600ms;
+
+  /* ---- motion: easings ---- */
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);        /* matches <Reveal> */
+  --ease-in: cubic-bezier(0.5, 0, 0.75, 0);
+  --ease-in-out: cubic-bezier(0.6, 0, 0.3, 1);
+  --ease-entrance: cubic-bezier(0.16, 1, 0.3, 1);    /* long cinematic settle */
+}
+
+/* ---- Chapter 1 scene keyframes (living-world) ----
+   Rotation is faked by sliding a horizontally-tiling background by exactly
+   one tile width, which loops seamlessly and costs one composited layer —
+   no per-frame JS and no WebGL. Clouds travel faster than land for parallax.
+   The global prefers-reduced-motion block above neutralises all of these. */
+@keyframes planetSpin { from { background-position: 0 0 }      to { background-position: -500px 0 } }
+@keyframes cloudSpin  { from { background-position: 0 0 }      to { background-position: -700px 0 } }
+@keyframes twinkle    { 0%,100% { opacity: .22 } 50% { opacity: .9 } }
+@keyframes haloPulse  { 0%,100% { opacity: .55; transform: scale(1) } 50% { opacity: .85; transform: scale(1.035) } }
+@keyframes moteRise   { 0% { transform: translateY(14px); opacity: 0 } 18%,82% { opacity: .7 } 100% { transform: translateY(-120px); opacity: 0 } }
+@keyframes hazeDrift  { from { background-position: 0 0 }      to { background-position: -900px 0 } }
+
+/* ============================================================
+   Print — used by the Reports page's "Download PDF" (window.print()).
+   Hides app chrome (.no-print) and flattens the themed card/glass
+   effects to a clean, ink-on-paper document regardless of theme.
+   ============================================================ */
+@media print {
+  .no-print { display: none !important; }
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+  main {
+    max-width: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  * {
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+  /* flatten the themed card surface (glass/gradient in dark mode) to plain
+     white-on-black ink so the report prints cleanly in any theme */
+  [class*='bg-surface'] {
+    background: #fff !important;
+    border-color: #ccc !important;
+  }
+}

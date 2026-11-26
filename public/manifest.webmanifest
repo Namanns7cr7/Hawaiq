@@ -1,0 +1,16 @@
+{
+  "name": "HawaIQ — Family Air-Pollution Intelligence",
+  "short_name": "HawaIQ",
+  "description": "GenAI-powered family air-pollution intelligence platform with 3D atmospheric globe, routine planner, exposure digital twin, and indoor air lab.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#050c0a",
+  "theme_color": "#34d399",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
