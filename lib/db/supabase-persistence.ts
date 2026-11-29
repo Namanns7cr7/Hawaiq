@@ -9,6 +9,8 @@
  * Schema SQL is exported in `HAWAIQ_SUPABASE_SCHEMA_SQL` and `database/schema.sql`.
  */
 
+import { getSupabaseConfig } from '@/lib/config/env';
+
 export const HAWAIQ_SUPABASE_SCHEMA_SQL = `-- HawaIQ Independent PostgreSQL Schema (Supabase)
 CREATE TABLE IF NOT EXISTS hawaiq_family_profiles (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -47,10 +49,7 @@ interface StoredHouseholdProfile {
 const MEMORY_PROFILES = new Map<string, StoredHouseholdProfile>();
 
 export function isSupabaseConfigured(): boolean {
-  return Boolean(
-    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() &&
-      (process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim())
-  );
+  return getSupabaseConfig().isConfigured;
 }
 
 export async function saveHouseholdProfile(profile: StoredHouseholdProfile): Promise<{
@@ -59,10 +58,7 @@ export async function saveHouseholdProfile(profile: StoredHouseholdProfile): Pro
 }> {
   MEMORY_PROFILES.set(profile.householdKey, profile);
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key =
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
+  const { url, key } = getSupabaseConfig();
 
   if (url && key) {
     try {

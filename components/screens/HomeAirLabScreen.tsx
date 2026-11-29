@@ -19,7 +19,7 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react';
-import { GlassCard } from '@/components/GlassCard';
+import { GlassCard } from '@/components/ui/GlassCard';
 import {
   calculateHomeAirLab,
   type BudgetTier,
@@ -108,10 +108,11 @@ export function HomeAirLabScreen() {
             <button
               key={tier.id}
               type="button"
+              role="radio"
               data-testid={`budget-tier-${tier.id}`}
-              aria-pressed={active}
+              aria-checked={active}
               onClick={() => setBudgetTier(tier.id)}
-              className={`flex flex-col justify-between rounded-2xl border p-4 text-left transition-colors ${
+              className={`flex flex-col justify-between rounded-2xl border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime ${
                 active
                   ? 'border-white/30 bg-white/10'
                   : 'border-border bg-card hover:border-white/20'

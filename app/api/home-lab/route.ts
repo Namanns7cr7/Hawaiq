@@ -1,31 +1,34 @@
 import { NextRequest, NextResponse } from 'next/server';
-import {
-  calculateHomeAirLab,
-  type BudgetTier,
-  type CookingSource,
-  type EnvelopeSealing,
-} from '@/lib/home-lab/indoor-air-lab';
+import { getApiRateLimitPerMinute } from '@/lib/config/env';
+import { badRequestResponse, rateLimitResponse, serverErrorResponse } from '@/lib/errors/api-error';
+import { calculateHomeAirLab } from '@/lib/home-lab/indoor-air-lab';
+import { checkRateLimit, getClientIp } from '@/lib/security/rate-limit';
+import { validateHomeLabRequest } from '@/lib/validation/schemas';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
-  try {
-    const body = await req.json();
-    const result = calculateHomeAirLab({
-      outdoorPm25: Number(body.outdoorPm25 ?? 110),
-      roomAreaM2: Number(body.roomAreaM2 ?? 20),
-      ceilingHeightM: Number(body.ceilingHeightM ?? 2.8),
-      sealing: (body.sealing ?? 'standard') as EnvelopeSealing,
-      cookingSource: (body.cookingSource ?? 'electric-induction') as CookingSource,
-      budgetTier: (body.budgetTier ?? 'mid-hepa') as BudgetTier,
-      targetAch: Number(body.targetAch ?? 5),
-    });
+  const rate = checkRateLimit(getClientIp(req.headers, 'home-lab'), getApiRateLimitPerMinute());
+  if (!rate.allowed) {
+    return rateLimitResponse(rate.retryAfterSec);
+  }
 
+  let rawBody: unknown;
+  try {
+    rawBody = await req.json();
+  } catch {
+    return badRequestResponse('Invalid JSON payload');
+  }
+
+  const parsed = validateHomeLabRequest(rawBody);
+  if (!parsed.ok) {
+    return badRequestResponse(parsed.error, parsed.fieldErrors);
+  }
+
+  try {
+    const result = calculateHomeAirLab(parsed.data);
     return NextResponse.json({ result });
   } catch (err) {
-    return NextResponse.json(
-      { error: 'Failed to calculate Home Air Lab scenario', detail: err instanceof Error ? err.message : 'Unknown' },
-      { status: 400 }
-    );
+    return serverErrorResponse('Failed to calculate Home Air Lab scenario', err);
   }
 }

@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -16,8 +17,16 @@ import {
 } from '@/lib/aqi/cities';
 import type { CityPollutionSnapshot, TransboundaryCorridor } from '@/lib/aqi/types';
 import type { CommuteModeId, FamilyMemberRole, MaskGrade } from '@/lib/exposure/digital-twin';
+import {
+  isBudgetBandInr,
+  isCommuteModeId,
+  isFamilyMemberRole,
+  isMaskGrade,
+  isRecord,
+  type BudgetBandInr,
+} from '@/lib/validation/schemas';
 
-export type BudgetBandInr = '0' | '500' | '3500' | '15000';
+export type { BudgetBandInr };
 
 export interface HouseholdConfig {
   presetName?: string;
@@ -90,6 +99,43 @@ function writePersisted(key: string, value: string): void {
   }
 }
 
+function sanitizeHydratedHousehold(raw: unknown): Partial<HouseholdConfig> | null {
+  if (!isRecord(raw)) return null;
+  const patch: Partial<HouseholdConfig> = {};
+
+  if (typeof raw.presetName === 'string') patch.presetName = raw.presetName.slice(0, 80);
+  if (Array.isArray(raw.members)) {
+    const valid = raw.members.filter(isFamilyMemberRole);
+    if (valid.length > 0) patch.members = Array.from(new Set(valid));
+  }
+  if (typeof raw.childrenCount === 'number' && Number.isFinite(raw.childrenCount)) {
+    patch.childrenCount = Math.max(0, Math.min(10, Math.round(raw.childrenCount)));
+  }
+  if (typeof raw.schoolRun === 'boolean') patch.schoolRun = raw.schoolRun;
+  if (typeof raw.officeCommute === 'boolean') patch.officeCommute = raw.officeCommute;
+  if (isCommuteModeId(raw.commuteMode)) patch.commuteMode = raw.commuteMode;
+  if (
+    typeof raw.outdoorExerciseMinutes === 'number' &&
+    Number.isFinite(raw.outdoorExerciseMinutes)
+  ) {
+    patch.outdoorExerciseMinutes = Math.max(0, Math.min(240, Math.round(raw.outdoorExerciseMinutes)));
+  }
+  if (typeof raw.morningRunHour === 'number' && Number.isFinite(raw.morningRunHour)) {
+    patch.morningRunHour = Math.max(0, Math.min(23, Math.round(raw.morningRunHour)));
+  }
+  if (typeof raw.commuteHour === 'number' && Number.isFinite(raw.commuteHour)) {
+    patch.commuteHour = Math.max(0, Math.min(23, Math.round(raw.commuteHour)));
+  }
+  if (typeof raw.hasHepaPurifier === 'boolean') patch.hasHepaPurifier = raw.hasHepaPurifier;
+  if (isMaskGrade(raw.availableMask)) patch.availableMask = raw.availableMask;
+  if (typeof raw.naturalVentilationPreferred === 'boolean') {
+    patch.naturalVentilationPreferred = raw.naturalVentilationPreferred;
+  }
+  if (isBudgetBandInr(raw.monthlyBudgetInr)) patch.monthlyBudgetInr = raw.monthlyBudgetInr;
+
+  return patch;
+}
+
 export function HawaIQProvider({ children }: { children: ReactNode }) {
   const [cities, setCities] = useState<CityPollutionSnapshot[]>(INITIAL_CITIES);
   const [selectedCityId, setSelectedCityId] = useState<string>('delhi');
@@ -99,58 +145,81 @@ export function HawaIQProvider({ children }: { children: ReactNode }) {
   const [household, setHousehold] = useState<HouseholdConfig>(DEFAULT_HOUSEHOLD);
   const [hydrated, setHydrated] = useState<boolean>(false);
 
+  const selectedCityIdRef = useRef<string>(selectedCityId);
+  selectedCityIdRef.current = selectedCityId;
+  const requestSeqRef = useRef<number>(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
   // Hydrate stored household preferences across reloads and navigation
   useEffect(() => {
     const savedCity = readPersisted('hawaiq-city');
     if (savedCity && GLOBAL_CITY_SEEDS.some((s) => s.id === savedCity)) {
       setSelectedCityId(savedCity);
+      selectedCityIdRef.current = savedCity;
     }
     const savedHousehold = readPersisted('hawaiq-household');
     if (savedHousehold) {
       try {
-        const parsed = JSON.parse(savedHousehold);
-        if (parsed && Array.isArray(parsed.members) && parsed.members.length > 0) {
-          setHousehold((prev) => ({ ...prev, ...parsed }));
+        const parsed: unknown = JSON.parse(savedHousehold);
+        const sanitized = sanitizeHydratedHousehold(parsed);
+        if (sanitized) {
+          setHousehold((prev) => ({ ...prev, ...sanitized }));
         }
       } catch {
         // Ignore malformed cache
       }
     }
     setHydrated(true);
+
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, []);
 
-  const refreshLiveCity = useCallback(
-    async (targetId?: string) => {
-      const id = targetId ?? selectedCityId;
-      setIsRefreshing(true);
-      try {
-        const res = await fetch(`/api/aqi?cityId=${encodeURIComponent(id)}`);
-        if (!res.ok) {
-          setApiError(
-            `Live air quality service returned HTTP ${res.status}. Showing calibrated regional baseline instead of live sensor readings.`
-          );
-          return;
-        }
-        const data = await res.json();
-        if (Array.isArray(data.cities) && data.cities.length > 0) {
-          setCities(data.cities);
-        } else if (data.activeCity) {
-          setCities((prev) =>
-            prev.map((c) => (c.id === data.activeCity.id ? data.activeCity : c))
-          );
-        }
-        setApiError(null);
-        setLastUpdated(data.fetchedAt ?? new Date().toISOString());
-      } catch {
+  const refreshLiveCity = useCallback(async (targetId?: string) => {
+    const id = targetId ?? selectedCityIdRef.current;
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const seq = ++requestSeqRef.current;
+
+    setIsRefreshing(true);
+    try {
+      const res = await fetch(`/api/aqi?cityId=${encodeURIComponent(id)}`, {
+        signal: controller.signal,
+      });
+      if (seq !== requestSeqRef.current) return;
+
+      if (!res.ok) {
         setApiError(
-          'Unable to reach the live air quality API right now. Showing calibrated regional baseline rather than live measurements.'
+          `Live air quality service returned HTTP ${res.status}. Showing calibrated regional baseline instead of live sensor readings.`
         );
-      } finally {
+        return;
+      }
+
+      const data: unknown = await res.json();
+      if (seq !== requestSeqRef.current || !isRecord(data)) return;
+
+      if (Array.isArray(data.cities) && data.cities.length > 0) {
+        setCities(data.cities as CityPollutionSnapshot[]);
+      } else if (isRecord(data.activeCity) && typeof data.activeCity.id === 'string') {
+        const updatedCity = data.activeCity as unknown as CityPollutionSnapshot;
+        setCities((prev) => prev.map((c) => (c.id === updatedCity.id ? updatedCity : c)));
+      }
+      setApiError(null);
+      setLastUpdated(typeof data.fetchedAt === 'string' ? data.fetchedAt : new Date().toISOString());
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      if (seq !== requestSeqRef.current) return;
+      setApiError(
+        'Unable to reach the live air quality API right now. Showing calibrated regional baseline rather than live measurements.'
+      );
+    } finally {
+      if (seq === requestSeqRef.current) {
         setIsRefreshing(false);
       }
-    },
-    [selectedCityId]
-  );
+    }
+  }, []);
 
   useEffect(() => {
     if (!hydrated) return;

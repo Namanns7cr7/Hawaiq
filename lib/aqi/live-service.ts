@@ -12,6 +12,7 @@
  * never spammed.
  */
 
+import { getAqiCacheTtlMs, getGoogleAirQualityKey } from '@/lib/config/env';
 import {
   GLOBAL_CITY_SEEDS,
   buildCalibratedCitySnapshot,
@@ -28,11 +29,6 @@ interface CacheEntry {
 }
 
 const CITY_CACHE = new Map<string, CacheEntry>();
-
-function getCacheTtlMs(): number {
-  const sec = Number(process.env.AQI_CACHE_TTL_SECONDS ?? 300);
-  return (Number.isFinite(sec) && sec > 10 ? sec : 300) * 1000;
-}
 
 /** Fetch live air quality from Google Maps Air Quality API when key is configured. */
 async function fetchFromGoogleAirQuality(seed: CitySeed, apiKey: string): Promise<CityPollutionSnapshot | null> {
@@ -109,7 +105,8 @@ async function fetchFromOpenMeteoLive(seed: CitySeed): Promise<CityPollutionSnap
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4500);
-    const url = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${seed.at.lat}&longitude=${seed.at.lon}&current=pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,ozone,us_aqi&hourly=pm10,pm2_5,nitrogen_dioxide,ozone,us_aqi&timezone=UTC&forecast_days=1`;
+    const tz = encodeURIComponent(seed.timezone || 'UTC');
+    const url = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${seed.at.lat}&longitude=${seed.at.lon}&current=pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,ozone,us_aqi&hourly=pm10,pm2_5,nitrogen_dioxide,ozone,us_aqi&timezone=${tz}&forecast_days=1`;
     const res = await fetch(url, {
       headers: { Accept: 'application/json' },
       signal: controller.signal,
@@ -217,7 +214,7 @@ export async function getCityPollutionSnapshot(
   let snapshot: CityPollutionSnapshot | null = null;
 
   if (allowNetwork) {
-    const googleKey = process.env.GOOGLE_MAPS_AIR_QUALITY_API_KEY?.trim();
+    const googleKey = getGoogleAirQualityKey();
     if (googleKey) {
       snapshot = await fetchFromGoogleAirQuality(seed, googleKey);
     }
@@ -232,7 +229,7 @@ export async function getCityPollutionSnapshot(
 
   CITY_CACHE.set(seed.id, {
     snapshot,
-    expiresAt: nowMs + getCacheTtlMs(),
+    expiresAt: nowMs + getAqiCacheTtlMs(),
   });
   return snapshot;
 }
@@ -248,12 +245,13 @@ export async function getAllCitiesPollutionSnapshots(
   options: { allowNetwork?: boolean } = {}
 ): Promise<CityPollutionSnapshot[]> {
   const focus = await getCityPollutionSnapshot(focusCityId, options);
+  const ttlMs = getAqiCacheTtlMs();
   return GLOBAL_CITY_SEEDS.map((seed) => {
     if (seed.id === focus.id) return focus;
     const cached = CITY_CACHE.get(seed.id);
     if (cached && cached.expiresAt > Date.now()) return cached.snapshot;
     const snap = buildCalibratedCitySnapshot(seed);
-    CITY_CACHE.set(seed.id, { snapshot: snap, expiresAt: Date.now() + getCacheTtlMs() });
+    CITY_CACHE.set(seed.id, { snapshot: snap, expiresAt: Date.now() + ttlMs });
     return snap;
   });
 }

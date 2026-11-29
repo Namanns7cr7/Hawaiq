@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   aqiSpikeIntensity,
+  buildMorningVerdict,
   compositeAqi,
+  findCleanestDaylightHour,
+  findPeakHazardWindow,
+  findSafestDaylightWindow,
   getAqiBand,
+  getCpcbAqiBand,
   pm10ToAqi,
+  pm10ToCpcbAqi,
   pm25ToAqi,
+  pm25ToCpcbAqi,
   smogFromPm25,
   vitalityFromAqi,
   whoPm25Multiple,
@@ -61,6 +68,51 @@ describe('US EPA 2024 AQI breakpoints & vitality mapping', () => {
     expect(smogFromPm25(140)).toBeGreaterThan(smogFromPm25(12));
     expect(aqiSpikeIntensity(320)).toBe(1);
     expect(whoPm25Multiple(45)).toBe(3.0);
+  });
+
+  it('computes Indian CPCB NAQI sub-indices and categories across breakpoints', () => {
+    expect(pm25ToCpcbAqi(0)).toBe(0);
+    expect(pm25ToCpcbAqi(30)).toBe(50);
+    expect(pm25ToCpcbAqi(60)).toBe(100);
+    expect(pm25ToCpcbAqi(90)).toBe(200);
+    expect(pm25ToCpcbAqi(120)).toBe(300);
+    expect(pm25ToCpcbAqi(250)).toBe(400);
+    expect(pm25ToCpcbAqi(600)).toBe(500);
+    expect(pm25ToCpcbAqi(Number.NaN)).toBe(0);
+
+    expect(pm10ToCpcbAqi(100)).toBe(100);
+    expect(pm10ToCpcbAqi(250)).toBe(200);
+
+    expect(getCpcbAqiBand(45).label).toBe('Good');
+    expect(getCpcbAqiBand(85).label).toBe('Satisfactory');
+    expect(getCpcbAqiBand(160).label).toBe('Moderately Polluted');
+    expect(getCpcbAqiBand(250).label).toBe('Poor');
+    expect(getCpcbAqiBand(350).label).toBe('Very Poor');
+    expect(getCpcbAqiBand(440).label).toBe('Severe');
+  });
+
+  it('extracts cleanest daylight window, peak hazard, and morning verdict deterministically', () => {
+    const delhi = buildCalibratedCitySnapshot(getCitySeedById('delhi')!, { hourOverride: 8 });
+    const best = findSafestDaylightWindow(delhi.hourly);
+    const worst = findPeakHazardWindow(delhi.hourly);
+    const cleanestHour = findCleanestDaylightHour(delhi.hourly);
+
+    expect(best.startHour).toBeGreaterThanOrEqual(6);
+    expect(best.meanPm25).toBeLessThan(worst.peakPm25);
+    expect(cleanestHour).toBeGreaterThanOrEqual(6);
+    expect(cleanestHour).toBeLessThanOrEqual(18);
+
+    const verdict = buildMorningVerdict({
+      displayAqi: 225,
+      bandLabel: 'Very Unhealthy',
+      cityName: 'New Delhi',
+      safestWindowLabel: best.label,
+      safestWindowPm25: best.meanPm25,
+      worstHourLabel: worst.peakLabel,
+      worstHourPm25: worst.peakPm25,
+    });
+    expect(verdict.headline).toContain('very unhealthy');
+    expect(verdict.action).toContain('KN95/N95');
   });
 });
 

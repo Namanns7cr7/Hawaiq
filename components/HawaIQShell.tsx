@@ -217,7 +217,10 @@ export function HawaIQShell({ children }: { children: ReactNode }) {
         </div>
 
         {/* Mobile / Tablet Quick Screen Strip */}
-        <div className="cx-scroll flex items-center gap-1.5 overflow-x-auto border-t border-border/70 px-4 py-2 xl:hidden">
+        <nav
+          aria-label="Mobile quick navigation"
+          className="cx-scroll flex items-center gap-1.5 overflow-x-auto border-t border-border/70 px-4 py-2 xl:hidden"
+        >
           {HAWAIQ_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive =
@@ -228,19 +231,20 @@ export function HawaIQShell({ children }: { children: ReactNode }) {
               <Link
                 key={item.href}
                 href={item.href}
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => setMobileMenuOpen(false)}
-                className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime ${
                   isActive
                     ? 'border border-white/20 bg-white/10 text-text'
                     : 'border border-border bg-surface2 text-muted hover:text-text'
                 }`}
               >
-                <Icon className={`h-3.5 w-3.5 ${isActive ? 'text-lime' : ''}`} />
+                <Icon className={`h-3.5 w-3.5 ${isActive ? 'text-lime' : ''}`} aria-hidden="true" />
                 <span>{item.shortLabel}</span>
               </Link>
             );
           })}
-        </div>
+        </nav>
 
         {/* Mobile Drawer */}
         {mobileMenuOpen && (

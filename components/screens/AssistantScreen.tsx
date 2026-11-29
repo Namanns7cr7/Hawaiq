@@ -21,7 +21,7 @@ import {
   Terminal,
   User,
 } from 'lucide-react';
-import { GlassCard } from '@/components/GlassCard';
+import { GlassCard } from '@/components/ui/GlassCard';
 import type { AssistantResponse, AssistantToolCallTrace } from '@/lib/ai/hawaiq-assistant';
 import { FAMILY_PROFILES, type FamilyMemberRole } from '@/lib/exposure/digital-twin';
 import { useHawaIQ } from '@/lib/hawaiq-context';
@@ -302,6 +302,7 @@ export function AssistantScreen() {
               data-testid="assistant-messages"
               className="cx-scroll max-h-[560px] min-h-[340px] space-y-4 overflow-y-auto pr-1"
               aria-live="polite"
+              aria-busy={isLoading}
             >
               {turns.map((turn) => (
                 <div

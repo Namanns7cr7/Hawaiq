@@ -7,7 +7,13 @@
  *  - Practical constraints: school run, commute timing, exercise hour, and monthly budget (₹0 to ₹15,000+)
  */
 
-import { getAqiBand, whoPm25Multiple } from '@/lib/aqi/epa';
+import {
+  findPeakHazardWindow,
+  findSafestDaylightWindow,
+  getAqiBand,
+  whoPm25Multiple,
+} from '@/lib/aqi/epa';
+import { callGroundedGeminiJson } from '@/lib/ai/gemini-client';
 import type { CityPollutionSnapshot, HourlyAqiPoint } from '@/lib/aqi/types';
 import {
   FAMILY_PROFILES,
@@ -106,59 +112,6 @@ export interface FamilyRoutinePlan {
   groundingCitations: string[];
 }
 
-function findBestDaylightWindow(hourly: HourlyAqiPoint[]): {
-  startHour: number;
-  endHour: number;
-  meanAqi: number;
-  meanPm25: number;
-  boundaryLayerMeters: number;
-} {
-  let bestStart = 14;
-  let bestScore = Infinity;
-  for (let h = 6; h <= 17; h++) {
-    const p1 = hourly[h];
-    const p2 = hourly[h + 1];
-    if (!p1 || !p2) continue;
-    const meanPm25 = (p1.pm25 + p2.pm25) / 2;
-    if (meanPm25 < bestScore) {
-      bestScore = meanPm25;
-      bestStart = h;
-    }
-  }
-  const a = hourly[bestStart] ?? hourly[14];
-  const b = hourly[bestStart + 1] ?? a;
-  return {
-    startHour: bestStart,
-    endHour: bestStart + 2,
-    meanAqi: Math.round((a.aqi + b.aqi) / 2),
-    meanPm25: Number(((a.pm25 + b.pm25) / 2).toFixed(1)),
-    boundaryLayerMeters: Math.round((a.boundaryLayerMeters + b.boundaryLayerMeters) / 2),
-  };
-}
-
-function findPeakHazardWindow(hourly: HourlyAqiPoint[]): {
-  startHour: number;
-  endHour: number;
-  peakAqi: number;
-  peakPm25: number;
-} {
-  let worstHour = 8;
-  let maxPm25 = -1;
-  for (const pt of hourly) {
-    if (pt.pm25 > maxPm25) {
-      maxPm25 = pt.pm25;
-      worstHour = pt.hour;
-    }
-  }
-  const pt = hourly[worstHour] ?? hourly[8];
-  return {
-    startHour: worstHour,
-    endHour: (worstHour + 2) % 24,
-    peakAqi: pt.aqi,
-    peakPm25: pt.pm25,
-  };
-}
-
 function sliceMean(hourly: HourlyAqiPoint[], start: number, end: number): { aqi: number; pm25: number } {
   const pts: HourlyAqiPoint[] = [];
   for (let h = start; h < end; h++) {
@@ -183,7 +136,7 @@ export function buildDeterministicFamilyRoutinePlan(
 ): FamilyRoutinePlan {
   const members: FamilyMemberRole[] =
     input.members.length > 0 ? Array.from(new Set(input.members)) : ['adult', 'child'];
-  const bestWin = findBestDaylightWindow(city.hourly);
+  const bestWin = findSafestDaylightWindow(city.hourly);
   const worstWin = findPeakHazardWindow(city.hourly);
   const hasVulnerable = members.some((m) =>
     ['toddler', 'child', 'senior', 'asthmatic', 'pregnant'].includes(m)
@@ -504,47 +457,8 @@ export async function generateGroundedFamilyRoutinePlan(
   input: RoutinePlannerInput
 ): Promise<FamilyRoutinePlan> {
   const basePlan = buildDeterministicFamilyRoutinePlan(city, input);
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  const projectId = process.env.GOOGLE_CLOUD_PROJECT?.trim();
-  const location = process.env.GOOGLE_CLOUD_LOCATION?.trim() || 'us-central1';
 
-  if (!apiKey && !projectId) {
-    return basePlan;
-  }
-
-  try {
-    const model = process.env.VERTEX_AI_MODEL?.trim() || 'gemini-2.0-flash';
-    let endpoint: string | null = null;
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-
-    if (apiKey) {
-      endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    } else if (projectId) {
-      const metaCtrl = new AbortController();
-      const metaTimer = setTimeout(() => metaCtrl.abort(), 1500);
-      try {
-        const tokenRes = await fetch(
-          'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
-          { headers: { 'Metadata-Flavor': 'Google' }, signal: metaCtrl.signal }
-        );
-        if (tokenRes.ok) {
-          const tokenData = await tokenRes.json();
-          if (typeof tokenData?.access_token === 'string' && tokenData.access_token) {
-            headers.Authorization = `Bearer ${tokenData.access_token}`;
-            endpoint = `https://${encodeURIComponent(location)}-aiplatform.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(location)}/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
-          }
-        }
-      } finally {
-        clearTimeout(metaTimer);
-      }
-    }
-
-    if (!endpoint) return basePlan;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5500);
-
-    const prompt = `You are HawaIQ, a calm, practical air-quality planning assistant.
+  const prompt = `You are HawaIQ, a calm, practical air-quality planning assistant.
 Write a clear, natural 2-sentence daily summary for a household in ${city.name}, ${city.country}.
 STRICT GROUNDING RULES:
 - Use ONLY these exact figures: Current AQI = ${city.aqi}, Current PM2.5 = ${city.pm25} µg/m³, Current PM10 = ${city.pm10} µg/m³, Cleanest window = ${basePlan.safestDaylightWindow.startLabel}-${basePlan.safestDaylightWindow.endLabel} (AQI ${basePlan.safestDaylightWindow.meanAqi}, PM2.5 ${basePlan.safestDaylightWindow.meanPm25} µg/m³), Peak hour = ${basePlan.peakHazardWindow.startLabel}-${basePlan.peakHazardWindow.endLabel} (PM2.5 ${basePlan.peakHazardWindow.peakPm25} µg/m³).
@@ -552,42 +466,41 @@ STRICT GROUNDING RULES:
 - Never invent AQI numbers, medical advice, or ungrounded percentages. Avoid marketing buzzwords.
 Return JSON: { "summaryHeadline": string, "summaryNarrative": string }`;
 
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json',
-          },
-        }),
-        signal: controller.signal,
-      });
-      if (!res.ok) return basePlan;
-
-      const data = await res.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!text) return basePlan;
-      const parsed = JSON.parse(text);
+  const geminiOutcome = await callGroundedGeminiJson<{
+    summaryHeadline: string;
+    summaryNarrative: string;
+  }>(
+    {
+      userPrompt: prompt,
+      timeoutMs: 5500,
+      temperature: 0.1,
+    },
+    (raw) => {
+      if (typeof raw !== 'object' || raw === null) return null;
+      const obj = raw as { summaryHeadline?: unknown; summaryNarrative?: unknown };
       if (
-        typeof parsed.summaryHeadline === 'string' &&
-        typeof parsed.summaryNarrative === 'string' &&
-        parsed.summaryNarrative.includes(String(city.pm25))
+        typeof obj.summaryHeadline === 'string' &&
+        typeof obj.summaryNarrative === 'string' &&
+        obj.summaryHeadline.trim().length > 8 &&
+        obj.summaryNarrative.includes(String(city.pm25))
       ) {
         return {
-          ...basePlan,
-          modelEngine: 'gemini-vertex-grounded',
-          summaryHeadline: parsed.summaryHeadline,
-          summaryNarrative: parsed.summaryNarrative,
+          summaryHeadline: obj.summaryHeadline.trim(),
+          summaryNarrative: obj.summaryNarrative.trim(),
         };
       }
-      return basePlan;
-    } finally {
-      clearTimeout(timer);
+      return null;
     }
-  } catch {
-    return basePlan;
+  );
+
+  if (geminiOutcome.ok) {
+    return {
+      ...basePlan,
+      modelEngine: 'gemini-vertex-grounded',
+      summaryHeadline: geminiOutcome.data.summaryHeadline,
+      summaryNarrative: geminiOutcome.data.summaryNarrative,
+    };
   }
+
+  return basePlan;
 }

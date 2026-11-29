@@ -3,33 +3,35 @@
 /**
  * Screen 1 — Morning Briefing, Atmospheric Diagnostics & 3D Globe
  *
- * Designed around a 5-second 7 AM human check-in:
- *  1. How bad is the air around me? (Location, AQI, PM2.5, data freshness)
- *  2. What does that mean for my day? (Plain-English health impact)
- *  3. What should I do differently? (Cleanest window vs peak to avoid)
- *  4. What is the single most important action right now? (Priority callout + direct workflow links)
- *
- * The Carbonexo-derived 3D WebGL Living Earth sits cleanly framed beside the
- * briefing without overlapping floating clutter.
+ * Composes presentation subcomponents with domain calculations delegated to
+ * `lib/aqi/epa.ts` so UI presentation remains clean, testable, and accessible.
  */
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type KeyboardEvent } from 'react';
 import {
   Activity,
   ArrowRight,
-  Bot,
-  CalendarClock,
   Clock,
   Droplets,
   Home,
   Layers,
-  Search,
   Thermometer,
   Wind,
 } from 'lucide-react';
+import { CityDirectoryCard } from '@/components/dashboard/CityDirectoryCard';
+import { HourlyPm25Histogram } from '@/components/dashboard/HourlyPm25Histogram';
+import { MorningBriefingCard } from '@/components/dashboard/MorningBriefingCard';
 import { LivingEarth, type RouteArc } from '@/components/planet/LivingEarth';
-import { getAqiBand, smogFromPm25, vitalityFromAqi, whoPm25Multiple } from '@/lib/aqi/epa';
+import {
+  buildMorningVerdict,
+  findPeakHazardWindow,
+  findSafestDaylightWindow,
+  getAqiBand,
+  smogFromPm25,
+  vitalityFromAqi,
+  whoPm25Multiple,
+} from '@/lib/aqi/epa';
 import type { PollutionLayer } from '@/lib/aqi/types';
 import { useHawaIQ } from '@/lib/hawaiq-context';
 
@@ -45,9 +47,6 @@ export function GlobalPollutionScreen() {
   const [layer, setLayer] = useState<PollutionLayer>('aqi');
   const [hourOffset, setHourOffset] = useState<number | null>(null);
   const [selectedCorridorId, setSelectedCorridorId] = useState<string | null>(null);
-  const [regionFilter, setRegionFilter] = useState<string>('ALL');
-  const [citySearch, setCitySearch] = useState<string>('');
-  const [sortBy, setSortBy] = useState<'high' | 'low' | 'name'>('high');
   const [pulseCount, setPulseCount] = useState<number>(0);
 
   const activeHourlyPoint =
@@ -83,75 +82,37 @@ export function GlobalPollutionScreen() {
     };
   }, [activeCorridor]);
 
-  const regions = useMemo(() => {
-    const set = new Set(cities.map((c) => c.region));
-    return ['ALL', ...Array.from(set)];
-  }, [cities]);
+  const safestWindow = useMemo(
+    () => findSafestDaylightWindow(selectedCity.hourly),
+    [selectedCity.hourly]
+  );
 
-  const filteredCities = useMemo(() => {
-    const query = citySearch.trim().toLowerCase();
-    const list = cities.filter((c) => {
-      if (regionFilter !== 'ALL' && c.region !== regionFilter) return false;
-      if (query && !c.name.toLowerCase().includes(query) && !c.country.toLowerCase().includes(query)) {
-        return false;
-      }
-      return true;
-    });
-    if (sortBy === 'high') list.sort((a, b) => b.aqi - a.aqi);
-    if (sortBy === 'low') list.sort((a, b) => a.aqi - b.aqi);
-    if (sortBy === 'name') list.sort((a, b) => a.name.localeCompare(b.name));
-    return list;
-  }, [cities, regionFilter, citySearch, sortBy]);
+  const worstHour = useMemo(
+    () => findPeakHazardWindow(selectedCity.hourly),
+    [selectedCity.hourly]
+  );
 
-  const safestWindow = useMemo(() => {
-    let bestStart = 14;
-    let bestScore = Infinity;
-    for (let h = 6; h <= 17; h++) {
-      const p1 = selectedCity.hourly[h];
-      const p2 = selectedCity.hourly[h + 1];
-      if (!p1 || !p2) continue;
-      const mean = (p1.pm25 + p2.pm25) / 2;
-      if (mean < bestScore) {
-        bestScore = mean;
-        bestStart = h;
-      }
-    }
-    const p1 = selectedCity.hourly[bestStart] ?? selectedCity.hourly[14];
-    const p2 = selectedCity.hourly[bestStart + 1] ?? p1;
-    return {
-      label: `${String(bestStart).padStart(2, '0')}:00–${String(bestStart + 2).padStart(2, '0')}:00`,
-      pm25: Number(((p1.pm25 + p2.pm25) / 2).toFixed(1)),
-    };
-  }, [selectedCity.hourly]);
-
-  const worstHour = useMemo(() => {
-    return [...selectedCity.hourly].sort((a, b) => b.pm25 - a.pm25)[0] ?? selectedCity.hourly[8];
-  }, [selectedCity.hourly]);
-
-  const morningVerdict = useMemo(() => {
-    if (displayAqi <= 50) {
-      return {
-        headline: 'The air is clean today. Great conditions for normal outdoor plans.',
-        action: `Open windows for fresh air and enjoy outdoor walks freely around ${selectedCity.name}.`,
-      };
-    }
-    if (displayAqi <= 100) {
-      return {
-        headline: 'Air quality is moderate today. Most routines are fine with minor timing care.',
-        action: `Prefer ${safestWindow.label} (${safestWindow.pm25} µg/m³) for longer runs or children's outdoor sports.`,
-      };
-    }
-    if (displayAqi <= 150) {
-      return {
-        headline: 'Sensitive groups should take care today. Here is how to adjust your routine.',
-        action: `Move vigorous outdoor exercise to ${safestWindow.label} (${safestWindow.pm25} µg/m³) and keep street-facing windows shut at peak hours.`,
-      };
-    }
-    return {
-      headline: `The air is ${band.label.toLowerCase()} today. Plan outdoor exposure carefully.`,
-      action: `Move workouts indoors, wear a fitted KN95/N95 mask for commutes, and avoid ${worstHour.label} (${worstHour.pm25} µg/m³ peak).`,
-    };
-  }, [displayAqi, band.label, selectedCity.name, safestWindow.label, safestWindow.pm25, worstHour.label, worstHour.pm25]);
+  const morningVerdict = useMemo(
+    () =>
+      buildMorningVerdict({
+        displayAqi,
+        bandLabel: band.label,
+        cityName: selectedCity.name,
+        safestWindowLabel: safestWindow.label,
+        safestWindowPm25: safestWindow.meanPm25,
+        worstHourLabel: worstHour.peakLabel,
+        worstHourPm25: worstHour.peakPm25,
+      }),
+    [
+      displayAqi,
+      band.label,
+      selectedCity.name,
+      safestWindow.label,
+      safestWindow.meanPm25,
+      worstHour.peakLabel,
+      worstHour.peakPm25,
+    ]
+  );
 
   const handleSelectCity = (id: string) => {
     setSelectedCorridorId(null);
@@ -159,95 +120,40 @@ export function GlobalPollutionScreen() {
     setPulseCount((p) => p + 1);
   };
 
+  const handleLayerKeyDown = (e: KeyboardEvent<HTMLButtonElement>, currentIndex: number) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    e.preventDefault();
+    const delta = e.key === 'ArrowRight' ? 1 : -1;
+    const nextIdx = (currentIndex + delta + LAYER_OPTIONS.length) % LAYER_OPTIONS.length;
+    setLayer(LAYER_OPTIONS[nextIdx].id);
+  };
+
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
-      {/* 5-Second 7 AM Briefing Strip */}
-      <section
-        aria-label="Today's Air Quality Summary"
-        className="mb-6 rounded-2xl border border-border bg-card p-5 sm:p-6"
-      >
-        <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
-          <div className="max-w-2xl">
-            <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted">
-              <span className="font-mono uppercase tracking-wider text-text">
-                {selectedCity.name}, {selectedCity.country}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span data-testid="briefing-freshness">
-                {apiError
-                  ? 'Offline fallback (calibrated baseline)'
-                  : selectedCity.source.isLive
-                    ? `Live data (${lastUpdated ? new Date(lastUpdated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'just now'})`
-                    : 'Calibrated diurnal baseline'}
-              </span>
-            </div>
+      <MorningBriefingCard
+        selectedCity={selectedCity}
+        displayAqi={displayAqi}
+        displayPm25={displayPm25}
+        whoMultiple={whoMult}
+        band={band}
+        safestWindowLabel={safestWindow.label}
+        safestWindowPm25={safestWindow.meanPm25}
+        verdictHeadline={morningVerdict.headline}
+        verdictAction={morningVerdict.action}
+        apiError={apiError}
+        lastUpdated={lastUpdated}
+      />
 
-            <div className="mt-2 flex flex-wrap items-baseline gap-3">
-              <h1 className="font-display text-2xl font-extrabold tracking-tight text-text sm:text-3xl">
-                {selectedCity.name}, {selectedCity.country}
-              </h1>
-              <span
-                data-testid="active-city-aqi-badge"
-                className="rounded-lg px-2.5 py-1 font-mono text-xs font-bold"
-                style={{
-                  backgroundColor: band.bgSoft,
-                  color: band.color,
-                  border: `1px solid ${band.borderColor}`,
-                }}
-              >
-                AQI {displayAqi} · {band.shortLabel}
-              </span>
-            </div>
-
-            <p className="mt-2 text-sm leading-relaxed text-text/90">
-              {morningVerdict.headline}{' '}
-              <span className="text-muted">
-                PM2.5 is {displayPm25} µg/m³ ({whoMult}× WHO 24-hour guideline).
-              </span>
-            </p>
-          </div>
-
-          {/* Right side of briefing: Priority action + best window + clear entry CTA */}
-          <div className="flex flex-col gap-3 rounded-xl border border-border bg-surface2 p-4 lg:w-[460px]">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-text">Most important step right now</span>
-              <span className="font-mono text-[11px] text-lime">
-                Cleanest window: {safestWindow.label} ({safestWindow.pm25} µg/m³)
-              </span>
-            </div>
-            <p className="text-xs leading-relaxed text-muted">{morningVerdict.action}</p>
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <Link
-                href="/planner"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-lime px-3.5 py-2 text-xs font-bold text-[#07150f] transition-opacity hover:opacity-90"
-              >
-                <CalendarClock className="h-3.5 w-3.5" />
-                <span>Build today’s plan</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Link>
-              <Link
-                href="/assistant"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3.5 py-2 text-xs font-semibold text-text transition-colors hover:border-white/25"
-              >
-                <Bot className="h-3.5 w-3.5 text-lime" />
-                <span>Ask a question</span>
-              </Link>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Main Split: Clean 3D Earth Stage (Left 7 cols) + City Diagnostics & Explorer (Right 5 cols) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left 7 Cols: 3D Living Earth + Clean Control Bar + 24-Hour Trajectory */}
         <div className="flex flex-col gap-5 lg:col-span-7">
           <div className="overflow-hidden rounded-2xl border border-border bg-[#04090e] shadow-elev-3">
-            {/* Compact Top Toolbar inside Globe Frame (Desktop only overlay; stacks cleanly above on narrow screens) */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#070f17]/95 px-4 py-2.5 text-white">
               <div className="flex items-center gap-2 text-xs">
                 <span
                   className="h-2 w-2 rounded-full"
                   style={{ backgroundColor: band.color }}
+                  aria-hidden="true"
                 />
                 <span className="font-mono text-[11px] font-semibold text-slate-300">
                   {hourOffset === null
@@ -261,7 +167,7 @@ export function GlobalPollutionScreen() {
                 aria-label="3D Globe Pollution Layers"
                 className="flex flex-wrap gap-1"
               >
-                {LAYER_OPTIONS.map((opt) => {
+                {LAYER_OPTIONS.map((opt, idx) => {
                   const active = layer === opt.id;
                   return (
                     <button
@@ -270,7 +176,8 @@ export function GlobalPollutionScreen() {
                       role="tab"
                       aria-selected={active}
                       onClick={() => setLayer(opt.id)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                      onKeyDown={(e) => handleLayerKeyDown(e, idx)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime ${
                         active
                           ? 'bg-white/15 text-white border border-white/20'
                           : 'text-slate-400 hover:bg-white/5 hover:text-slate-200 border border-transparent'
@@ -283,8 +190,10 @@ export function GlobalPollutionScreen() {
               </div>
             </div>
 
-            {/* Uncluttered 3D WebGL Living Earth */}
-            <div data-testid="hawaiq-globe-stage" className="relative h-[340px] w-full overflow-hidden sm:h-[460px] lg:h-[500px]">
+            <div
+              data-testid="hawaiq-globe-stage"
+              className="relative h-[340px] w-full overflow-hidden sm:h-[460px] lg:h-[500px]"
+            >
               <LivingEarth
                 className="h-full w-full"
                 cities={cities}
@@ -304,18 +213,18 @@ export function GlobalPollutionScreen() {
               />
             </div>
 
-            {/* Time Scrubber & Regional Plume Bar */}
             <div className="border-t border-white/10 bg-[#070f17] px-4 py-3 text-white sm:px-5">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-2">
-                  <Clock className="h-3.5 w-3.5 text-lime" />
+                  <Clock className="h-3.5 w-3.5 text-lime" aria-hidden="true" />
                   <span className="text-xs font-semibold text-slate-200">
                     Explore hourly air quality (24h)
                   </span>
                   <button
                     type="button"
+                    aria-pressed={hourOffset === null}
                     onClick={() => setHourOffset(null)}
-                    className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold transition-colors ${
+                    className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime ${
                       hourOffset === null
                         ? 'bg-lime text-[#07150f]'
                         : 'border border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
@@ -340,14 +249,16 @@ export function GlobalPollutionScreen() {
                     className="h-1.5 w-40 cursor-pointer accent-teal-400 sm:w-52"
                   />
                   <span className="w-24 text-right font-mono text-xs font-semibold text-teal-300">
-                    {hourOffset === null ? 'Real-Time' : `${String(hourOffset).padStart(2, '0')}:00 Local`}
+                    {hourOffset === null
+                      ? 'Real-Time'
+                      : `${String(hourOffset).padStart(2, '0')}:00 Local`}
                   </span>
                 </div>
               </div>
 
               <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-white/10 pt-2.5">
                 <span className="mr-1 flex items-center gap-1 font-mono text-[10.5px] uppercase tracking-wider text-slate-400">
-                  <Layers className="h-3 w-3 text-lime" /> Aerosol corridors:
+                  <Layers className="h-3 w-3 text-lime" aria-hidden="true" /> Aerosol corridors:
                 </span>
                 {corridors.map((c) => {
                   const active = selectedCorridorId === c.id;
@@ -355,8 +266,9 @@ export function GlobalPollutionScreen() {
                     <button
                       key={c.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => setSelectedCorridorId(active ? null : c.id)}
-                      className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime ${
                         active
                           ? 'bg-white text-[#070f17] font-semibold'
                           : 'border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
@@ -377,66 +289,20 @@ export function GlobalPollutionScreen() {
             </div>
           </div>
 
-          {/* 24-Hour Hourly Profile */}
-          <div className="rounded-2xl border border-border bg-card p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="font-display text-base font-bold text-text">
-                  Today’s hourly PM2.5 curve — {selectedCity.name}
-                </h2>
-                <p className="mt-0.5 text-xs text-muted">
-                  Click any bar to preview that hour on the globe. Best window:{' '}
-                  <strong className="text-text">{safestWindow.label}</strong> · Highest hour:{' '}
-                  <strong className="text-text">{worstHour.label} ({worstHour.pm25} µg/m³)</strong>
-                </p>
-              </div>
-              <span className="rounded-md border border-border bg-surface2 px-2.5 py-1 font-mono text-[11px] text-muted">
-                Mixing height: {displayPbl}m
-              </span>
-            </div>
-
-            <div
-              className="mt-4 grid h-28 grid-cols-24 items-end gap-1 pt-2"
-              role="list"
-              aria-label="24-hour PM2.5 profile"
-            >
-              {selectedCity.hourly.map((pt) => {
-                const maxPm = Math.max(...selectedCity.hourly.map((h) => h.pm25), 40);
-                const heightPct = Math.max(10, Math.round((pt.pm25 / maxPm) * 100));
-                const ptBand = getAqiBand(pt.aqi);
-                const isSelected = hourOffset === pt.hour;
-                return (
-                  <button
-                    key={pt.hour}
-                    type="button"
-                    role="listitem"
-                    aria-label={`${pt.label}: PM2.5 ${pt.pm25} µg/m³, AQI ${pt.aqi}`}
-                    onClick={() => setHourOffset(pt.hour)}
-                    className={`group relative flex h-full flex-col justify-end rounded-t transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white ${
-                      isSelected ? 'ring-1 ring-white' : ''
-                    }`}
-                  >
-                    <div
-                      className="w-full rounded-t transition-all"
-                      style={{
-                        height: `${heightPct}%`,
-                        backgroundColor: ptBand.color,
-                        opacity: isSelected ? 1 : 0.72,
-                      }}
-                    />
-                    <span className="mt-1 text-center font-mono text-[9px] text-muted">
-                      {pt.hour % 3 === 0 ? String(pt.hour).padStart(2, '0') : ''}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <HourlyPm25Histogram
+            cityName={selectedCity.name}
+            hourly={selectedCity.hourly}
+            hourOffset={hourOffset}
+            onSelectHour={setHourOffset}
+            safestWindowLabel={safestWindow.label}
+            worstHourLabel={worstHour.peakLabel}
+            worstHourPm25={worstHour.peakPm25}
+            mixingHeightMeters={displayPbl}
+          />
         </div>
 
         {/* Right 5 Cols: Pollutant Breakdown + Location Picker */}
         <div className="flex flex-col gap-5 lg:col-span-5">
-          {/* Pollutant Readings & Action Links */}
           <div className="rounded-2xl border border-border bg-card p-5 sm:p-6">
             <div className="flex items-start justify-between gap-3 border-b border-border pb-4">
               <div>
@@ -455,7 +321,6 @@ export function GlobalPollutionScreen() {
               </div>
             </div>
 
-            {/* Clean 2x2 / 4-col Pollutant Grid */}
             <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-2 xl:grid-cols-4">
               <PollutantTile
                 label="PM2.5"
@@ -487,24 +352,25 @@ export function GlobalPollutionScreen() {
               />
             </div>
 
-            {/* Weather Context */}
             <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-border bg-surface2 p-3 text-xs">
               <div className="flex items-center gap-2">
-                <Thermometer className="h-3.5 w-3.5 text-muted" />
+                <Thermometer className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
                 <div>
                   <div className="text-[10.5px] text-muted">Temp</div>
-                  <div className="font-mono font-semibold text-text">{selectedCity.temperatureC}°C</div>
+                  <div className="font-mono font-semibold text-text">
+                    {selectedCity.temperatureC}°C
+                  </div>
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <Wind className="h-3.5 w-3.5 text-muted" />
+                <Wind className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
                 <div>
                   <div className="text-[10.5px] text-muted">Wind</div>
                   <div className="font-mono font-semibold text-text">{displayWind} km/h</div>
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <Droplets className="h-3.5 w-3.5 text-muted" />
+                <Droplets className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
                 <div>
                   <div className="text-[10.5px] text-muted">Humidity</div>
                   <div className="font-mono font-semibold text-text">{displayHumidity}%</div>
@@ -512,29 +378,28 @@ export function GlobalPollutionScreen() {
               </div>
             </div>
 
-            {/* Direct Paths to Tools */}
             <div className="mt-4 space-y-2 border-t border-border pt-4">
               <div className="text-xs font-semibold text-muted">Explore further</div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <Link
                   href="/twin"
-                  className="flex items-center justify-between rounded-xl border border-border bg-surface2 px-3.5 py-2.5 text-xs font-semibold text-text transition-colors hover:border-white/20"
+                  className="flex items-center justify-between rounded-xl border border-border bg-surface2 px-3.5 py-2.5 text-xs font-semibold text-text transition-colors hover:border-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime"
                 >
                   <span className="flex items-center gap-2">
-                    <Activity className="h-3.5 w-3.5 text-lime" />
+                    <Activity className="h-3.5 w-3.5 text-lime" aria-hidden="true" />
                     Compare routine changes
                   </span>
-                  <ArrowRight className="h-3.5 w-3.5 text-muted" />
+                  <ArrowRight className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
                 </Link>
                 <Link
                   href="/home-lab"
-                  className="flex items-center justify-between rounded-xl border border-border bg-surface2 px-3.5 py-2.5 text-xs font-semibold text-text transition-colors hover:border-white/20"
+                  className="flex items-center justify-between rounded-xl border border-border bg-surface2 px-3.5 py-2.5 text-xs font-semibold text-text transition-colors hover:border-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime"
                 >
                   <span className="flex items-center gap-2">
-                    <Home className="h-3.5 w-3.5 text-amber" />
+                    <Home className="h-3.5 w-3.5 text-amber" aria-hidden="true" />
                     Size indoor filtration
                   </span>
-                  <ArrowRight className="h-3.5 w-3.5 text-muted" />
+                  <ArrowRight className="h-3.5 w-3.5 text-muted" aria-hidden="true" />
                 </Link>
               </div>
             </div>
@@ -545,125 +410,18 @@ export function GlobalPollutionScreen() {
                 href={selectedCity.source.url}
                 target="_blank"
                 rel="noreferrer"
-                className="underline hover:text-text"
+                className="underline hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime"
               >
                 Source docs
               </a>
             </div>
           </div>
 
-          {/* Global City Search & Monitoring List */}
-          <div className="rounded-2xl border border-border bg-card p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="font-display text-base font-bold text-text">
-                  Choose a location ({filteredCities.length} cities)
-                </h2>
-                <p className="text-xs text-muted">
-                  Click any city to focus the globe and update your briefing
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
-                <label htmlFor="city-search-input" className="sr-only">
-                  Search cities
-                </label>
-                <input
-                  id="city-search-input"
-                  data-testid="city-search-input"
-                  type="text"
-                  value={citySearch}
-                  onChange={(e) => setCitySearch(e.target.value)}
-                  placeholder="Search city or country…"
-                  className="w-full rounded-lg border border-border bg-surface2 py-1.5 pl-8 pr-3 text-xs text-text placeholder:text-muted focus-visible:border-lime focus-visible:outline-none"
-                />
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <label htmlFor="region-filter" className="sr-only">
-                  Filter by region
-                </label>
-                <select
-                  id="region-filter"
-                  value={regionFilter}
-                  onChange={(e) => setRegionFilter(e.target.value)}
-                  className="rounded-lg border border-border bg-[#0b131b] px-2 py-1.5 text-xs font-medium text-slate-200"
-                >
-                  {regions.map((r) => (
-                    <option key={r} value={r}>
-                      {r === 'ALL' ? 'All Regions' : r}
-                    </option>
-                  ))}
-                </select>
-                <label htmlFor="city-sort" className="sr-only">
-                  Sort cities
-                </label>
-                <select
-                  id="city-sort"
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as 'high' | 'low' | 'name')}
-                  className="rounded-lg border border-border bg-[#0b131b] px-2 py-1.5 text-xs font-medium text-slate-200"
-                >
-                  <option value="high">Highest AQI</option>
-                  <option value="low">Cleanest</option>
-                  <option value="name">A–Z</option>
-                </select>
-              </div>
-            </div>
-
-            <ul
-              data-testid="global-city-list"
-              className="cx-scroll mt-3 max-h-[260px] space-y-1 overflow-y-auto pr-1"
-              aria-label="Global Cities Air Quality List"
-            >
-              {filteredCities.length === 0 ? (
-                <li className="rounded-xl border border-border bg-surface2 px-3 py-4 text-center text-xs text-muted">
-                  No matching city found in the 28-city monitoring mesh.
-                </li>
-              ) : (
-                filteredCities.map((c) => {
-                  const cBand = getAqiBand(c.aqi);
-                  const isSelected = c.id === selectedCity.id;
-                  return (
-                    <li key={c.id}>
-                      <button
-                        type="button"
-                        data-testid={`city-row-${c.id}`}
-                        aria-pressed={isSelected}
-                        onClick={() => handleSelectCity(c.id)}
-                        className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors ${
-                          isSelected
-                            ? 'border border-white/25 bg-white/10'
-                            : 'border border-transparent bg-surface2 hover:border-border hover:bg-white/[0.06]'
-                        }`}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate text-xs font-semibold text-text">
-                              {c.name}, {c.country}
-                            </span>
-                            <span className="font-mono text-[10px] text-muted">{c.region}</span>
-                          </div>
-                          <div className="mt-0.5 font-mono text-[10.5px] text-muted">
-                            PM2.5 {c.pm25} µg/m³ · PM10 {c.pm10} µg/m³
-                          </div>
-                        </div>
-                        <span
-                          className="shrink-0 rounded-md px-2 py-0.5 font-mono text-xs font-bold"
-                          style={{ backgroundColor: cBand.bgSoft, color: cBand.color }}
-                        >
-                          AQI {c.aqi}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })
-              )}
-            </ul>
-          </div>
+          <CityDirectoryCard
+            cities={cities}
+            selectedCityId={selectedCity.id}
+            onSelectCity={handleSelectCity}
+          />
         </div>
       </div>
     </div>

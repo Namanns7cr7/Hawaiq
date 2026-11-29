@@ -1,52 +1,39 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { runHawaIQAssistant } from '@/lib/ai/hawaiq-assistant';
-import type { FamilyMemberRole } from '@/lib/exposure/digital-twin';
+import { getAiRateLimitPerMinute } from '@/lib/config/env';
+import { badRequestResponse, rateLimitResponse, serverErrorResponse } from '@/lib/errors/api-error';
+import { checkRateLimit, getClientIp } from '@/lib/security/rate-limit';
+import { validateAssistantRequest } from '@/lib/validation/schemas';
 
 export const dynamic = 'force-dynamic';
 
-// Simple per-instance rate limiter (sliding 60-second window)
-const RATE_WINDOW_MS = 60_000;
-let windowStart = Date.now();
-let requestCount = 0;
-
 export async function POST(req: NextRequest) {
-  const now = Date.now();
-  if (now - windowStart > RATE_WINDOW_MS) {
-    windowStart = now;
-    requestCount = 0;
+  const rate = checkRateLimit(getClientIp(req.headers, 'assistant'), getAiRateLimitPerMinute());
+  if (!rate.allowed) {
+    return rateLimitResponse(rate.retryAfterSec);
   }
-  const limit = Number(process.env.AI_RATE_LIMIT_PER_MINUTE ?? 30);
-  if (requestCount >= limit) {
-    return NextResponse.json(
-      { error: 'Rate limit exceeded. Please wait a moment before sending another query.' },
-      { status: 429 }
-    );
+
+  let rawBody: unknown;
+  try {
+    rawBody = await req.json();
+  } catch {
+    return badRequestResponse('Invalid JSON payload');
   }
-  requestCount += 1;
+
+  const parsed = validateAssistantRequest(rawBody);
+  if (!parsed.ok) {
+    return badRequestResponse(parsed.error, parsed.fieldErrors);
+  }
 
   try {
-    const body = await req.json();
-    const message = typeof body.message === 'string' ? body.message.trim() : '';
-    if (!message) {
-      return NextResponse.json({ error: 'Message is required' }, { status: 400 });
-    }
-
-    const cityId = typeof body.cityId === 'string' ? body.cityId : 'delhi';
-    const profile = (body.profile ?? undefined) as FamilyMemberRole | undefined;
-    const budgetInr = typeof body.budgetInr === 'string' ? body.budgetInr : undefined;
-
     const response = await runHawaIQAssistant({
-      message,
-      cityId,
-      profile,
-      budgetInr,
+      message: parsed.data.message,
+      cityId: parsed.data.cityId,
+      profile: parsed.data.profile,
+      budgetInr: parsed.data.budgetInr,
     });
-
     return NextResponse.json(response);
   } catch (err) {
-    return NextResponse.json(
-      { error: 'Assistant processing failed', detail: err instanceof Error ? err.message : 'Unknown' },
-      { status: 500 }
-    );
+    return serverErrorResponse('Assistant processing failed', err);
   }
 }
