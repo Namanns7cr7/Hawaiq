@@ -505,12 +505,42 @@ export async function generateGroundedFamilyRoutinePlan(
 ): Promise<FamilyRoutinePlan> {
   const basePlan = buildDeterministicFamilyRoutinePlan(city, input);
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
+  const projectId = process.env.GOOGLE_CLOUD_PROJECT?.trim();
+  const location = process.env.GOOGLE_CLOUD_LOCATION?.trim() || 'us-central1';
+
+  if (!apiKey && !projectId) {
     return basePlan;
   }
 
   try {
-    const model = process.env.VERTEX_AI_MODEL?.trim() || 'gemini-2.5-flash';
+    const model = process.env.VERTEX_AI_MODEL?.trim() || 'gemini-2.0-flash';
+    let endpoint: string | null = null;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+
+    if (apiKey) {
+      endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    } else if (projectId) {
+      const metaCtrl = new AbortController();
+      const metaTimer = setTimeout(() => metaCtrl.abort(), 1500);
+      try {
+        const tokenRes = await fetch(
+          'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+          { headers: { 'Metadata-Flavor': 'Google' }, signal: metaCtrl.signal }
+        );
+        if (tokenRes.ok) {
+          const tokenData = await tokenRes.json();
+          if (typeof tokenData?.access_token === 'string' && tokenData.access_token) {
+            headers.Authorization = `Bearer ${tokenData.access_token}`;
+            endpoint = `https://${encodeURIComponent(location)}-aiplatform.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(location)}/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
+          }
+        }
+      } finally {
+        clearTimeout(metaTimer);
+      }
+    }
+
+    if (!endpoint) return basePlan;
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5500);
 
@@ -522,11 +552,10 @@ STRICT GROUNDING RULES:
 - Never invent AQI numbers, medical advice, or ungrounded percentages. Avoid marketing buzzwords.
 Return JSON: { "summaryHeadline": string, "summaryNarrative": string }`;
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
+    try {
+      const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: prompt }] }],
           generationConfig: {
@@ -535,28 +564,29 @@ Return JSON: { "summaryHeadline": string, "summaryNarrative": string }`;
           },
         }),
         signal: controller.signal,
-      }
-    );
-    clearTimeout(timer);
-    if (!res.ok) return basePlan;
+      });
+      if (!res.ok) return basePlan;
 
-    const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) return basePlan;
-    const parsed = JSON.parse(text);
-    if (
-      typeof parsed.summaryHeadline === 'string' &&
-      typeof parsed.summaryNarrative === 'string' &&
-      parsed.summaryNarrative.includes(String(city.pm25))
-    ) {
-      return {
-        ...basePlan,
-        modelEngine: 'gemini-vertex-grounded',
-        summaryHeadline: parsed.summaryHeadline,
-        summaryNarrative: parsed.summaryNarrative,
-      };
+      const data = await res.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) return basePlan;
+      const parsed = JSON.parse(text);
+      if (
+        typeof parsed.summaryHeadline === 'string' &&
+        typeof parsed.summaryNarrative === 'string' &&
+        parsed.summaryNarrative.includes(String(city.pm25))
+      ) {
+        return {
+          ...basePlan,
+          modelEngine: 'gemini-vertex-grounded',
+          summaryHeadline: parsed.summaryHeadline,
+          summaryNarrative: parsed.summaryNarrative,
+        };
+      }
+      return basePlan;
+    } finally {
+      clearTimeout(timer);
     }
-    return basePlan;
   } catch {
     return basePlan;
   }

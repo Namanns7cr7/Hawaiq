@@ -5,7 +5,7 @@
 # ==============================================================================
 set -euo pipefail
 
-PROJECT_ID="${GOOGLE_CLOUD_PROJECT:-hawaiq-air-intelligence}"
+PROJECT_ID="${GOOGLE_CLOUD_PROJECT:-agentic-rag-497618}"
 REGION="${GOOGLE_CLOUD_LOCATION:-us-central1}"
 SERVICE_NAME="${HAWAIQ_SERVICE_NAME:-hawaiq-web}"
 
@@ -28,6 +28,6 @@ gcloud run deploy "$SERVICE_NAME" \
   --memory 1Gi \
   --cpu 1 \
   --max-instances 5 \
-  --set-env-vars="GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=$REGION,AQI_CACHE_TTL_SECONDS=300,AI_RATE_LIMIT_PER_MINUTE=30"
+  --set-env-vars="GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=$REGION,VERTEX_AI_MODEL=gemini-2.0-flash,AQI_CACHE_TTL_SECONDS=300,AI_RATE_LIMIT_PER_MINUTE=60"
 
 echo "HawaIQ deployment complete."

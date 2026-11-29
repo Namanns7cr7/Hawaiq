@@ -7,6 +7,8 @@ const WEBGL_ARGS = [
   '--ignore-gpu-blocklist',
 ];
 
+const baseURL = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3105';
+
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: false,
@@ -18,16 +20,20 @@ export default defineConfig({
   },
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
-    baseURL: 'http://localhost:3105',
+    baseURL,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
-  webServer: {
-    command: 'npx next start -p 3105',
-    url: 'http://localhost:3105',
-    reuseExistingServer: false,
-    timeout: 120_000,
-  },
+  ...(process.env.PLAYWRIGHT_BASE_URL
+    ? {}
+    : {
+        webServer: {
+          command: 'npx next start -p 3105',
+          url: 'http://localhost:3105',
+          reuseExistingServer: false,
+          timeout: 120_000,
+        },
+      }),
   projects: [
     {
       name: 'desktop-chromium',

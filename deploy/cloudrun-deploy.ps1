@@ -4,7 +4,7 @@
 # ==============================================================================
 $ErrorActionPreference = "Stop"
 
-$ProjectId = if ($env:GOOGLE_CLOUD_PROJECT) { $env:GOOGLE_CLOUD_PROJECT } else { "hawaiq-air-intelligence" }
+$ProjectId = if ($env:GOOGLE_CLOUD_PROJECT) { $env:GOOGLE_CLOUD_PROJECT } else { "agentic-rag-497618" }
 $Region = if ($env:GOOGLE_CLOUD_LOCATION) { $env:GOOGLE_CLOUD_LOCATION } else { "us-central1" }
 $ServiceName = if ($env:HAWAIQ_SERVICE_NAME) { $env:HAWAIQ_SERVICE_NAME } else { "hawaiq-web" }
 
@@ -25,4 +25,4 @@ gcloud run deploy $ServiceName `
   --memory 1Gi `
   --cpu 1 `
   --max-instances 5 `
-  --set-env-vars="GOOGLE_CLOUD_PROJECT=$ProjectId,GOOGLE_CLOUD_LOCATION=$Region,AQI_CACHE_TTL_SECONDS=300,AI_RATE_LIMIT_PER_MINUTE=30"
+  --set-env-vars="GOOGLE_CLOUD_PROJECT=$ProjectId,GOOGLE_CLOUD_LOCATION=$Region,VERTEX_AI_MODEL=gemini-2.0-flash,AQI_CACHE_TTL_SECONDS=300,AI_RATE_LIMIT_PER_MINUTE=60"

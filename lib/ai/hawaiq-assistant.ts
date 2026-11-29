@@ -182,6 +182,11 @@ export async function runHawaIQAssistant(params: {
     },
   });
 
+  const isGeneralActionQuery =
+    lower.includes('what should i do') ||
+    lower.includes('severe') ||
+    lower.includes('today');
+
   // Tool 2: Exposure Digital Twin
   let twinResult = null;
   if (
@@ -195,6 +200,7 @@ export async function runHawaIQAssistant(params: {
     lower.includes('twin') ||
     lower.includes('walk') ||
     lower.includes('exercise') ||
+    isGeneralActionQuery ||
     isRunningQuery ||
     isSportsPracticeQuery ||
     isStudentBudget
@@ -257,6 +263,7 @@ export async function runHawaIQAssistant(params: {
     lower.includes('diy') ||
     lower.includes('window') ||
     lower.includes('ventilat') ||
+    isGeneralActionQuery ||
     isStudentBudget
   ) {
     const areaMatch = rawMessage.match(/(\d{1,3})\s*(?:m2|m²|sq\s*m)/i);
@@ -419,11 +426,12 @@ export async function runHawaIQAssistant(params: {
   const deterministicReply = sections.join('\n\n');
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (apiKey && (params.allowNetwork ?? true)) {
+  const projectId = process.env.GOOGLE_CLOUD_PROJECT?.trim();
+  const location = process.env.GOOGLE_CLOUD_LOCATION?.trim() || 'us-central1';
+
+  if ((apiKey || projectId) && (params.allowNetwork ?? true)) {
     try {
-      const model = process.env.VERTEX_AI_MODEL?.trim() || 'gemini-2.5-flash';
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6000);
+      const model = process.env.VERTEX_AI_MODEL?.trim() || 'gemini-2.0-flash';
       const systemInstruction = `You are HawaIQ, a calm, practical air-quality assistant.
 Answer in clear, approachable language using ONLY the server-side tool results below.
 STRICT RULES:
@@ -433,49 +441,78 @@ STRICT RULES:
 Tool Results:
 ${JSON.stringify(toolCalls.map((t) => ({ tool: t.toolName, summary: t.resultSummary, data: t.rawData })), null, 2)}`;
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemInstruction }] },
-            contents: [{ role: 'user', parts: [{ text: rawMessage }] }],
-            generationConfig: { temperature: 0.1 },
-          }),
-          signal: controller.signal,
+      let endpoint: string | null = null;
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+
+      if (apiKey) {
+        endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      } else if (projectId) {
+        const metaCtrl = new AbortController();
+        const metaTimer = setTimeout(() => metaCtrl.abort(), 1500);
+        try {
+          const tokenRes = await fetch(
+            'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+            { headers: { 'Metadata-Flavor': 'Google' }, signal: metaCtrl.signal }
+          );
+          if (tokenRes.ok) {
+            const tokenData = await tokenRes.json();
+            if (typeof tokenData?.access_token === 'string' && tokenData.access_token) {
+              headers.Authorization = `Bearer ${tokenData.access_token}`;
+              endpoint = `https://${encodeURIComponent(location)}-aiplatform.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(location)}/publishers/google/models/${encodeURIComponent(model)}:generateContent`;
+            }
+          }
+        } finally {
+          clearTimeout(metaTimer);
         }
-      );
-      clearTimeout(timer);
-      if (res.ok) {
-        const data = await res.json();
-        const llmText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (
-          typeof llmText === 'string' &&
-          llmText.length > 40 &&
-          (llmText.includes(String(city.aqi)) || llmText.includes(String(city.pm25)))
-        ) {
-          return {
-            reply: llmText,
-            modelEngine: 'gemini-vertex-tool-agent',
-            cityContext: {
-              id: city.id,
-              name: city.name,
-              aqi: city.aqi,
-              pm25: city.pm25,
-              pm10: city.pm10,
-              provider: city.source.label,
-            },
-            toolCalls,
-            citations,
-            guardrailStatus: {
-              noInventedAqi: true,
-              noMedicalClaims: true,
-              groundedCalculationsOnly: true,
-              disclaimer:
-                'All readings and exposure estimates come from server-side tools and documented equations. Not medical advice.',
-            },
-          };
+      }
+
+      if (endpoint) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 6000);
+        try {
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemInstruction }] },
+              contents: [{ role: 'user', parts: [{ text: rawMessage }] }],
+              generationConfig: { temperature: 0.1 },
+            }),
+            signal: controller.signal,
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const llmText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (
+              typeof llmText === 'string' &&
+              llmText.length > 40 &&
+              (llmText.includes(String(city.aqi)) || llmText.includes(String(city.pm25)))
+            ) {
+              return {
+                reply: llmText,
+                modelEngine: 'gemini-vertex-tool-agent',
+                cityContext: {
+                  id: city.id,
+                  name: city.name,
+                  aqi: city.aqi,
+                  pm25: city.pm25,
+                  pm10: city.pm10,
+                  provider: city.source.label,
+                },
+                toolCalls,
+                citations,
+                guardrailStatus: {
+                  noInventedAqi: true,
+                  noMedicalClaims: true,
+                  groundedCalculationsOnly: true,
+                  disclaimer:
+                    'All readings and exposure estimates come from server-side tools and documented equations. Not medical advice.',
+                },
+              };
+            }
+          }
+        } finally {
+          clearTimeout(timer);
         }
       }
     } catch {
