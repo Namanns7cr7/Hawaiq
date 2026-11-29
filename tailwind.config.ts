@@ -53,6 +53,9 @@ const config: Config = {
         sans: ['var(--font-sans)', 'system-ui', 'sans-serif'],
         mono: ['var(--font-mono)', 'ui-monospace', 'monospace'],
       },
+      gridTemplateColumns: {
+        '24': 'repeat(24, minmax(0, 1fr))',
+      },
       boxShadow: {
         soft: '0 16px 44px -28px var(--shadow)',
         lift: '0 28px 56px -28px var(--shadow-strong)',
