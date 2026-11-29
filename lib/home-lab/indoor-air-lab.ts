@@ -96,6 +96,83 @@ const INDOOR_SOURCES_UG_PER_HOUR: Record<CookingSource, { rateUgH: number; label
 };
 
 const DEPOSITION_RATE_PM25 = 0.15; // h⁻¹ (Nazaroff 2004 fine aerosol surface deposition)
+const WHO_24H_PM25 = 15.0;
+/** 1 CFM = 1.699 m³/h. */
+const M3H_PER_CFM = 1.699;
+
+interface MassBalanceInput {
+  penetration: number;
+  airExchangePerHour: number;
+  outdoorPm25: number;
+  sourceUgPerHour: number;
+  volumeM3: number;
+  cadrM3H: number;
+}
+
+/**
+ * Single-zone steady-state indoor PM2.5 (Nazaroff 2004):
+ *   C_in = (P·λ_v·C_out + S/V) / (λ_v + λ_d + CADR/V)
+ */
+export function steadyStateIndoorPm25(m: MassBalanceInput): number {
+  return (
+    (m.penetration * m.airExchangePerHour * m.outdoorPm25 + m.sourceUgPerHour / m.volumeM3) /
+    (m.airExchangePerHour + DEPOSITION_RATE_PM25 + m.cadrM3H / m.volumeM3)
+  );
+}
+
+interface TierParameters {
+  penetration: number;
+  airExchangePerHour: number;
+  sourceUgPerHour: number;
+  cadrM3H: number;
+  /** Indexes into the intervention catalog added on top of the zero-cost protocol. */
+  extraInterventionIndexes: readonly number[];
+}
+
+type TierAdjustment = (
+  env: { P: number; lambdaV: number },
+  sourceUgPerHour: number,
+  cadr: { diy: number; hepa: number; wholeHome: number }
+) => TierParameters;
+
+const round2 = (value: number): number => Number(value.toFixed(2));
+
+/**
+ * How each budget tier changes the mass-balance inputs. Behavioural measures
+ * (timing windows, closing gaps, lids/exhaust while cooking) reduce effective
+ * infiltration and indoor source strength; paid tiers add filtration CADR.
+ */
+const TIER_ADJUSTMENTS: Record<BudgetTier, TierAdjustment> = {
+  'zero-cost': (env, source) => ({
+    penetration: env.P,
+    airExchangePerHour: round2(env.lambdaV * 0.78),
+    sourceUgPerHour: Math.round(source * 0.65),
+    cadrM3H: 0,
+    extraInterventionIndexes: [],
+  }),
+  'budget-diy': (env, source, cadr) => ({
+    penetration: env.P,
+    airExchangePerHour: round2(env.lambdaV * 0.78),
+    sourceUgPerHour: Math.round(source * 0.5),
+    cadrM3H: cadr.diy,
+    extraInterventionIndexes: [1],
+  }),
+  'mid-hepa': (env, source, cadr) => ({
+    penetration: env.P,
+    airExchangePerHour: round2(env.lambdaV * 0.72),
+    sourceUgPerHour: Math.round(source * 0.4),
+    cadrM3H: cadr.hepa,
+    extraInterventionIndexes: [2],
+  }),
+  'whole-home': (_env, source, cadr) => ({
+    penetration: 0.52,
+    airExchangePerHour: 0.35,
+    sourceUgPerHour: Math.round(source * 0.18),
+    cadrM3H: cadr.wholeHome,
+    extraInterventionIndexes: [2, 3],
+  }),
+};
+
 
 export function calculateHomeAirLab(input: HomeLabInput): HomeLabResult {
   const area = Math.max(6, Math.min(200, input.roomAreaM2));
@@ -105,15 +182,21 @@ export function calculateHomeAirLab(input: HomeLabInput): HomeLabResult {
 
   // Required CADR for target air changes per hour (ASHRAE / AHAM 4.8–5.0 ACH rule)
   const requiredCadrM3H = Math.round(volume * targetAch);
-  const requiredCadrCfm = Math.round(requiredCadrM3H / 1.699);
+  const requiredCadrCfm = Math.round(requiredCadrM3H / M3H_PER_CFM);
 
   const env = ENVELOPE_PARAMS[input.sealing] ?? ENVELOPE_PARAMS.standard;
   const src = INDOOR_SOURCES_UG_PER_HOUR[input.cookingSource] ?? INDOOR_SOURCES_UG_PER_HOUR.none;
   const cOut = Math.max(1, input.outdoorPm25);
 
   // Unmitigated steady-state indoor concentration (CADR = 0, before source control)
-  const unmitigatedRaw =
-    (env.P * env.lambdaV * cOut + src.rateUgH / volume) / (env.lambdaV + DEPOSITION_RATE_PM25);
+  const unmitigatedRaw = steadyStateIndoorPm25({
+    penetration: env.P,
+    airExchangePerHour: env.lambdaV,
+    outdoorPm25: cOut,
+    sourceUgPerHour: src.rateUgH,
+    volumeM3: volume,
+    cadrM3H: 0,
+  });
   const unmitigatedIndoorPm25 = Number(unmitigatedRaw.toFixed(1));
 
   // Build evidence-backed catalog scaled to the room's volume
@@ -189,37 +272,23 @@ export function calculateHomeAirLab(input: HomeLabInput): HomeLabResult {
   ];
 
   // Determine effective parameters after applying the chosen budget tier
-  let effectiveLambdaV = env.lambdaV;
-  let effectiveP = env.P;
-  let effectiveSourceUgH = src.rateUgH;
-  let effectiveCadr = 0;
-  const activeInterventions: EvidenceIntervention[] = [allInterventions[0]];
+  // (unknown tiers from unvalidated callers are treated as the top tier).
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+  const adjust = TIER_ADJUSTMENTS[input.budgetTier] ?? TIER_ADJUSTMENTS['whole-home'];
+  const tier = adjust(env, src.rateUgH, { diy: diyCadr, hepa: hepaCadr, wholeHome: wholeHomeCadr });
+  const activeInterventions: EvidenceIntervention[] = [
+    allInterventions[0],
+    ...tier.extraInterventionIndexes.map((i) => allInterventions[i]),
+  ];
 
-  if (input.budgetTier === 'zero-cost') {
-    // Timing window + closing gaps during peaks reduces effective infiltration by ~22% and cooking dispersion by 35%
-    effectiveLambdaV = Number((env.lambdaV * 0.78).toFixed(2));
-    effectiveSourceUgH = Math.round(src.rateUgH * 0.65);
-  } else if (input.budgetTier === 'budget-diy') {
-    effectiveLambdaV = Number((env.lambdaV * 0.78).toFixed(2));
-    effectiveSourceUgH = Math.round(src.rateUgH * 0.5);
-    effectiveCadr = diyCadr;
-    activeInterventions.push(allInterventions[1]);
-  } else if (input.budgetTier === 'mid-hepa') {
-    effectiveLambdaV = Number((env.lambdaV * 0.72).toFixed(2));
-    effectiveSourceUgH = Math.round(src.rateUgH * 0.4);
-    effectiveCadr = hepaCadr;
-    activeInterventions.push(allInterventions[2]);
-  } else {
-    effectiveLambdaV = 0.35;
-    effectiveP = 0.52;
-    effectiveSourceUgH = Math.round(src.rateUgH * 0.18);
-    effectiveCadr = wholeHomeCadr;
-    activeInterventions.push(allInterventions[2], allInterventions[3]);
-  }
-
-  const projectedRaw =
-    (effectiveP * effectiveLambdaV * cOut + effectiveSourceUgH / volume) /
-    (effectiveLambdaV + DEPOSITION_RATE_PM25 + effectiveCadr / volume);
+  const projectedRaw = steadyStateIndoorPm25({
+    penetration: tier.penetration,
+    airExchangePerHour: tier.airExchangePerHour,
+    outdoorPm25: cOut,
+    sourceUgPerHour: tier.sourceUgPerHour,
+    volumeM3: volume,
+    cadrM3H: tier.cadrM3H,
+  });
   const projectedIndoorPm25 = Number(Math.max(1.2, projectedRaw).toFixed(1));
   const netReductionPct =
     unmitigatedIndoorPm25 > 0
@@ -236,16 +305,16 @@ export function calculateHomeAirLab(input: HomeLabInput): HomeLabResult {
     unmitigatedIndoorPm25,
     projectedIndoorPm25,
     netReductionPct,
-    meetsWho24hGuideline: projectedIndoorPm25 <= 15.0,
-    recommendedCadrM3H: effectiveCadr || requiredCadrM3H,
+    meetsWho24hGuideline: projectedIndoorPm25 <= WHO_24H_PM25,
+    recommendedCadrM3H: tier.cadrM3H || requiredCadrM3H,
     activeInterventions,
     allInterventions,
     massBalanceParams: {
-      penetrationFactor: effectiveP,
-      airExchangePerHour: effectiveLambdaV,
+      penetrationFactor: tier.penetration,
+      airExchangePerHour: tier.airExchangePerHour,
       depositionRatePerHour: DEPOSITION_RATE_PM25,
-      indoorEmissionUgPerHour: effectiveSourceUgH,
-      effectiveCadrM3H: effectiveCadr,
+      indoorEmissionUgPerHour: tier.sourceUgPerHour,
+      effectiveCadrM3H: tier.cadrM3H,
     },
     assumptions: [
       `Single-zone steady-state mass balance: C_in = (P·λ_v·C_out + S_in/V) / (λ_v + λ_d + CADR/V) (Nazaroff, 2004).`,

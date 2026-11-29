@@ -20,6 +20,13 @@ export interface LatLon {
 
 const DEG = Math.PI / 180;
 
+/** Human-readable coordinate with hemisphere letters, e.g. "33.9°S, 151.2°E". */
+export function formatLatLon({ lat, lon }: LatLon, digits = 1): string {
+  const ns = lat < 0 ? 'S' : 'N';
+  const ew = lon < 0 ? 'W' : 'E';
+  return `${Math.abs(lat).toFixed(digits)}°${ns}, ${Math.abs(lon).toFixed(digits)}°${ew}`;
+}
+
 /** Position on a sphere of radius `r` for a geographic coordinate. */
 export function latLonToVec3({ lat, lon }: LatLon, r = 1): Vec3 {
   const phi = (lon + 180) * DEG; // azimuth, as SphereGeometry's u

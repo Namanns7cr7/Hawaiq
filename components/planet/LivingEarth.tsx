@@ -19,11 +19,14 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type MutableRefObject,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { useMotionTier } from '@/lib/useMotionTier';
+import { activeReading, globeAnchorFor, globeKeyAction } from '@/lib/experience/globe-view';
 import { earthQuality, EARTH_IMAGERY_CREDIT } from '@/lib/experience/quality';
 import type { GlobeAnchor, GlobeBody } from '@/lib/physics/globe';
 import { smogFromPm25, vitalityFromAqi } from '@/lib/aqi/epa';
@@ -88,24 +91,9 @@ export function LivingEarth({
     [cities, selectedCityId]
   );
 
-  const activeAqi = useMemo(() => {
-    if (!selectedCity) return 50;
-    if (typeof hourOffset === 'number' && selectedCity.hourly[hourOffset]) {
-      return selectedCity.hourly[hourOffset].aqi;
-    }
-    return selectedCity.aqi;
-  }, [selectedCity, hourOffset]);
-
-  const activePm25 = useMemo(() => {
-    if (!selectedCity) return 15;
-    if (typeof hourOffset === 'number' && selectedCity.hourly[hourOffset]) {
-      return selectedCity.hourly[hourOffset].pm25;
-    }
-    return selectedCity.pm25;
-  }, [selectedCity, hourOffset]);
-
-  const computedVitality = vitality ?? vitalityFromAqi(activeAqi);
-  const computedSmog = smog ?? smogFromPm25(activePm25);
+  const reading = useMemo(() => activeReading(selectedCity, hourOffset), [selectedCity, hourOffset]);
+  const computedVitality = vitality ?? vitalityFromAqi(reading.aqi);
+  const computedSmog = smog ?? smogFromPm25(reading.pm25);
 
   const ownVitality = useRef(computedVitality);
   ownVitality.current = computedVitality;
@@ -115,96 +103,24 @@ export function LivingEarth({
   ownSmog.current = computedSmog;
   const smogRef = externalSmog ?? ownSmog;
 
-  const [coarse, setCoarse] = useState(false);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
-  const [onScreen, setOnScreen] = useState(true);
-  const [near, setNear] = useState(true);
-  const [tabVisible, setTabVisible] = useState(true);
   const box = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<GlobeBody | null>(null);
 
-  useEffect(() => {
-    setCoarse(window.matchMedia('(pointer: coarse)').matches);
-    const onVis = () => setTabVisible(document.visibilityState === 'visible');
-    document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
-  }, []);
-
-  useEffect(() => {
-    const el = box.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return;
-    const visible = new IntersectionObserver(([e]) => setOnScreen(e.isIntersecting), { rootMargin: '120px 0px' });
-    const nearby = new IntersectionObserver(
-      ([e]) => {
-        setNear(e.isIntersecting);
-        if (!e.isIntersecting) setReady(false);
-      },
-      { rootMargin: '75% 0px' }
-    );
-    visible.observe(el);
-    nearby.observe(el);
-    return () => {
-      visible.disconnect();
-      nearby.disconnect();
-    };
-  }, []);
-
-  const [settled, setSettled] = useState(false);
-  const [compact, setCompact] = useState(false);
-  const [tiny, setTiny] = useState(false);
-  useEffect(() => {
-    const el = box.current;
-    const width = el ? el.getBoundingClientRect().width : COMPACT_GLOBE_PX;
-    setCompact(width < COMPACT_GLOBE_PX);
-    setTiny(width < MIN_3D_GLOBE_PX);
-    if (width >= COMPACT_GLOBE_PX) {
-      setSettled(true);
-      return;
-    }
-    const w = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    if (w.requestIdleCallback) {
-      const id = w.requestIdleCallback(() => setSettled(true), { timeout: 900 });
-      return () => w.cancelIdleCallback?.(id);
-    }
-    const id = window.setTimeout(() => setSettled(true), 150);
-    return () => window.clearTimeout(id);
-  }, []);
+  const { coarse, tabVisible } = useDeviceSignals();
+  const onLeaveNearby = useCallback(() => setReady(false), []);
+  const { onScreen, near } = useViewportPresence(box, onLeaveNearby);
+  const { settled, compact, tiny } = useSettledLayout(box);
 
   const quality = earthQuality(tier, { coarsePointer: coarse, compact });
   const use3d = quality.webgl && !failed && !tiny;
   const mount3d = use3d && near && settled;
 
-  const ownAnchor = useMemo<GlobeAnchor>(() => {
-    if (route) {
-      return {
-        key: `route:${route.key}`,
-        lat: (route.from.lat + route.to.lat) / 2,
-        lon: (route.from.lon + route.to.lon) / 2,
-        dist: 2.85,
-        drift: 0,
-      };
-    }
-    if (selectedCity) {
-      return {
-        key: `city:${selectedCity.id}`,
-        lat: selectedCity.at.lat,
-        lon: selectedCity.at.lon,
-        dist: 2.55,
-        drift: 0.35,
-      };
-    }
-    return {
-      key: 'overview',
-      lat: 22,
-      lon: 77,
-      dist: 3.6,
-      drift: (quality.spin * 180) / Math.PI,
-    };
-  }, [selectedCity, route, quality.spin]);
+  const ownAnchor = useMemo(
+    () => globeAnchorFor(route, selectedCity, quality.spin),
+    [selectedCity, route, quality.spin]
+  );
 
   const internalAnchor = useRef<GlobeAnchor>(ownAnchor);
   internalAnchor.current = ownAnchor;
@@ -219,64 +135,33 @@ export function LivingEarth({
 
   const live = mount3d && ready;
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const b = bodyRef.current;
-    if (!b) return;
-    const k = 0.9;
-    const zoomKey = e.key === '+' || e.key === '=' || e.key === '-';
-    if (zoomKey && !zoomable) return;
-    const map: Record<string, () => void> = {
-      ArrowLeft: () => b.nudge(-k, 0),
-      ArrowRight: () => b.nudge(k, 0),
-      ArrowUp: () => b.nudge(0, k * 0.6),
-      ArrowDown: () => b.nudge(0, -k * 0.6),
-      '+': () => b.zoomBy(0.85),
-      '=': () => b.zoomBy(0.85),
-      '-': () => b.zoomBy(1 / 0.85),
-      '0': () => b.recenter(),
-      Home: () => b.recenter(),
-    };
-    const fn = map[e.key];
-    if (fn) {
-      e.preventDefault();
-      fn();
-    }
+    if (applyGlobeKey(bodyRef.current, e.key, zoomable)) e.preventDefault();
   };
 
-  const posterAnchor = externalAnchor ? externalAnchor.current : ownAnchor;
+  const posterAnchor = externalAnchor?.current ?? ownAnchor;
+  const figureStyle: CSSProperties & Record<'--vitality', string> = {
+    '--vitality': String(Math.max(0, Math.min(1, computedVitality))),
+  };
 
   return (
-    <figure
-      className={`relative m-0 ${className}`}
-      style={{ '--vitality': String(Math.max(0, Math.min(1, computedVitality))) } as React.CSSProperties}
-    >
+    <figure className={`relative m-0 ${className}`} style={figureStyle}>
       <div
         ref={box}
         role="img"
-        aria-label={
-          interactive && live
-            ? `${label} Interactive: drag or use arrow keys to rotate${zoomable ? ', plus and minus to zoom' : ''}, 0 to recentre.`
-            : label
-        }
+        aria-label={globeAriaLabel(label, interactive && live, zoomable)}
         tabIndex={interactive ? 0 : undefined}
         onKeyDown={interactive ? onKeyDown : undefined}
         className="relative h-full w-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--lime)]"
       >
         {/* Static/CSS poster fallback when WebGL is loading, disabled, or in reduced-motion mode */}
-        <div
-          className="absolute inset-0 flex items-center justify-center transition-opacity duration-700 ease-out"
-          style={{ opacity: live ? 0 : 1, pointerEvents: 'none' }}
-        >
-          <div
-            key={pulse}
-            className={`flex h-full w-full items-center justify-center ${pulse > 0 && tier !== 'still' ? styles.pulse : ''}`}
-          >
-            <EarthPoster
-              center={{ lat: posterAnchor.lat, lon: posterAnchor.lon }}
-              spinning={tier === 'lite'}
-              size={posterSize ?? `min(84%, ${Math.round((100 / posterAnchor.dist) * 2.35)}%)`}
-            />
-          </div>
-        </div>
+        <PosterFallback
+          hidden={live}
+          pulse={pulse}
+          animatePulse={tier !== 'still'}
+          spinning={tier === 'lite'}
+          anchor={posterAnchor}
+          size={posterSizeFor(posterAnchor.dist, posterSize)}
+        />
 
         {mount3d && (
           <div className="absolute inset-0 transition-opacity duration-700 ease-out" style={{ opacity: ready ? 1 : 0 }}>
@@ -326,6 +211,146 @@ export function LivingEarth({
       )}
     </figure>
   );
+}
+
+/** CSS poster shown while WebGL loads, is unavailable, or motion is reduced; fades out once 3D is live. */
+function PosterFallback({
+  hidden,
+  pulse,
+  animatePulse,
+  spinning,
+  anchor,
+  size,
+}: {
+  hidden: boolean;
+  pulse: number;
+  animatePulse: boolean;
+  spinning: boolean;
+  anchor: GlobeAnchor;
+  size: string;
+}) {
+  return (
+    <div
+      className="absolute inset-0 flex items-center justify-center transition-opacity duration-700 ease-out"
+      style={{ opacity: hidden ? 0 : 1, pointerEvents: 'none' }}
+    >
+      <div
+        key={pulse}
+        className={`flex h-full w-full items-center justify-center ${pulse > 0 && animatePulse ? styles.pulse : ''}`}
+      >
+        <EarthPoster center={{ lat: anchor.lat, lon: anchor.lon }} spinning={spinning} size={size} />
+      </div>
+    </div>
+  );
+}
+
+/** Poster diameter tracks camera distance so the 2D fallback matches the 3D framing. */
+function posterSizeFor(cameraDist: number, override: string | undefined): string {
+  return override ?? `min(84%, ${Math.round((100 / cameraDist) * 2.35)}%)`;
+}
+
+/** Apply a keyboard gesture to the globe body; returns true if the key was handled. */
+function applyGlobeKey(body: GlobeBody | null, key: string, zoomable: boolean): boolean {
+  const action = body ? globeKeyAction(key, zoomable) : null;
+  if (!body || !action) return false;
+  switch (action.kind) {
+    case 'nudge':
+      body.nudge(action.dx, action.dy);
+      break;
+    case 'zoom':
+      body.zoomBy(action.factor);
+      break;
+    case 'recenter':
+      body.recenter();
+      break;
+  }
+  return true;
+}
+
+/** Screen-reader description; keyboard instructions only once the 3D globe is live. */
+function globeAriaLabel(label: string, keyboardActive: boolean, zoomable: boolean): string {
+  if (!keyboardActive) return label;
+  const zoomHint = zoomable ? ', plus and minus to zoom' : '';
+  return `${label} Interactive: drag or use arrow keys to rotate${zoomHint}, 0 to recentre.`;
+}
+
+/** Coarse-pointer detection and tab visibility (pause rendering in background tabs). */
+function useDeviceSignals(): { coarse: boolean; tabVisible: boolean } {
+  const [coarse, setCoarse] = useState(false);
+  const [tabVisible, setTabVisible] = useState(true);
+  useEffect(() => {
+    setCoarse(window.matchMedia('(pointer: coarse)').matches);
+    const onVis = () => setTabVisible(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+  return { coarse, tabVisible };
+}
+
+/**
+ * `onScreen`: within 120px of the viewport (drives the render loop).
+ * `near`: within 75% of a viewport (drives mounting); leaving it unmounts the canvas.
+ */
+function useViewportPresence(
+  box: RefObject<HTMLDivElement>,
+  onLeaveNearby: () => void
+): { onScreen: boolean; near: boolean } {
+  const [onScreen, setOnScreen] = useState(true);
+  const [near, setNear] = useState(true);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const visible = new IntersectionObserver(([e]) => setOnScreen(e?.isIntersecting ?? true), {
+      rootMargin: '120px 0px',
+    });
+    const nearby = new IntersectionObserver(
+      ([e]) => {
+        const isNear = e?.isIntersecting ?? true;
+        setNear(isNear);
+        if (!isNear) onLeaveNearby();
+      },
+      { rootMargin: '75% 0px' }
+    );
+    visible.observe(el);
+    nearby.observe(el);
+    return () => {
+      visible.disconnect();
+      nearby.disconnect();
+    };
+  }, [box, onLeaveNearby]);
+  return { onScreen, near };
+}
+
+type IdleWindow = Window & {
+  requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+  cancelIdleCallback?: (id: number) => void;
+};
+
+/**
+ * Measure the container once. Wide containers mount WebGL immediately; compact
+ * ones wait for an idle slot so first paint is not blocked; tiny ones never mount 3D.
+ */
+function useSettledLayout(box: RefObject<HTMLDivElement>): { settled: boolean; compact: boolean; tiny: boolean } {
+  const [settled, setSettled] = useState(false);
+  const [compact, setCompact] = useState(false);
+  const [tiny, setTiny] = useState(false);
+  useEffect(() => {
+    const width = box.current ? box.current.getBoundingClientRect().width : COMPACT_GLOBE_PX;
+    setCompact(width < COMPACT_GLOBE_PX);
+    setTiny(width < MIN_3D_GLOBE_PX);
+    if (width >= COMPACT_GLOBE_PX) {
+      setSettled(true);
+      return;
+    }
+    const w: IdleWindow = window;
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(() => setSettled(true), { timeout: 900 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const id = window.setTimeout(() => setSettled(true), 150);
+    return () => window.clearTimeout(id);
+  }, [box]);
+  return { settled, compact, tiny };
 }
 
 function ZoomButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {

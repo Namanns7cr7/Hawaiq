@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import type { CSSProperties } from 'react';
 import './globals.css';
 import { ThemeProvider } from '@/lib/theme-provider';
 import { HawaIQProvider } from '@/lib/hawaiq-context';
@@ -33,19 +34,19 @@ const themeScript = `
 }catch(e){}})();
 `;
 
+const FONT_VARIABLES: CSSProperties & Record<`--font-${'display' | 'sans' | 'mono'}`, string> = {
+  '--font-display': "'Bricolage Grotesque', 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif",
+  '--font-sans': "'Manrope', 'Inter', 'Segoe UI', system-ui, sans-serif",
+  '--font-mono': "'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace",
+};
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
       lang="en"
       suppressHydrationWarning
       className="dark"
-      style={
-        {
-          '--font-display': "'Bricolage Grotesque', 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif",
-          '--font-sans': "'Manrope', 'Inter', 'Segoe UI', system-ui, sans-serif",
-          '--font-mono': "'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace",
-        } as React.CSSProperties
-      }
+      style={FONT_VARIABLES}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />

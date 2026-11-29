@@ -1,18 +1,16 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
 import { TRANSBOUNDARY_CORRIDORS } from '@/lib/aqi/cities';
 import { getAllCitiesPollutionSnapshots, getCityPollutionSnapshot } from '@/lib/aqi/live-service';
 import { getApiRateLimitPerMinute } from '@/lib/config/env';
-import { badRequestResponse, rateLimitResponse, serverErrorResponse } from '@/lib/errors/api-error';
-import { checkRateLimit, getClientIp } from '@/lib/security/rate-limit';
+import { badRequestResponse, serverErrorResponse } from '@/lib/errors/api-error';
+import { enforceRateLimit } from '@/lib/http/route-handler';
 import { validateAqiQuery } from '@/lib/validation/schemas';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest) {
-  const rate = checkRateLimit(getClientIp(req.headers, 'aqi'), getApiRateLimitPerMinute());
-  if (!rate.allowed) {
-    return rateLimitResponse(rate.retryAfterSec);
-  }
+export async function GET(req: NextRequest): Promise<NextResponse> {
+  const limited = enforceRateLimit(req, 'aqi', getApiRateLimitPerMinute());
+  if (limited) return limited;
 
   const { searchParams } = new URL(req.url);
   const parsed = validateAqiQuery(searchParams);

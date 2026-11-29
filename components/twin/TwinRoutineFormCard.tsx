@@ -2,13 +2,8 @@
 
 import { CheckCircle2, Sliders } from 'lucide-react';
 import { GlassCard } from '@/components/ui/GlassCard';
-import {
-  MASK_EFFICIENCY,
-  type CommuteModeId,
-  type ExerciseMode,
-  type MaskGrade,
-  type TwinRoutineConfig,
-} from '@/lib/exposure/digital-twin';
+import { MASK_EFFICIENCY, type TwinRoutineConfig } from '@/lib/exposure/digital-twin';
+import { isCommuteModeId, isExerciseMode, isHomeVentilation, isMaskGrade } from '@/lib/validation/schemas';
 
 export interface TwinRoutineFormCardProps {
   variant: 'baseline' | 'intervention';
@@ -49,7 +44,10 @@ export function TwinRoutineFormCard({
             id={`${prefix}-exercise-mode`}
             data-testid={`${prefix}-exercise-mode`}
             value={config.exerciseMode ?? 'outdoor'}
-            onChange={(e) => onChange({ exerciseMode: e.target.value as ExerciseMode })}
+            onChange={(e) => {
+              const mode = e.target.value;
+              if (isExerciseMode(mode)) onChange({ exerciseMode: mode });
+            }}
             className="w-full rounded-xl border border-border bg-[#0b131b] px-2.5 py-2 text-xs font-semibold text-slate-100"
           >
             <option value="outdoor">Outdoor Exercise (Park / Street)</option>
@@ -102,7 +100,10 @@ export function TwinRoutineFormCard({
             id={`${prefix}-commute-mode`}
             data-testid={`${prefix}-commute-mode`}
             value={config.commuteMode}
-            onChange={(e) => onChange({ commuteMode: e.target.value as CommuteModeId })}
+            onChange={(e) => {
+              const mode = e.target.value;
+              if (isCommuteModeId(mode)) onChange({ commuteMode: mode });
+            }}
             className="w-full rounded-xl border border-border bg-[#0b131b] px-2.5 py-2 text-xs font-semibold text-slate-100"
           >
             <option value="private-car-open">
@@ -127,7 +128,10 @@ export function TwinRoutineFormCard({
             id={`${prefix}-mask`}
             data-testid={isBaseline ? undefined : 'int-mask-select'}
             value={config.commuteMask}
-            onChange={(e) => onChange({ commuteMask: e.target.value as MaskGrade })}
+            onChange={(e) => {
+              const mask = e.target.value;
+              if (isMaskGrade(mask)) onChange({ commuteMask: mask });
+            }}
             className="w-full rounded-xl border border-border bg-[#0b131b] px-2.5 py-2 text-xs font-semibold text-slate-100"
           >
             {Object.entries(MASK_EFFICIENCY).map(([k, v]) => (
@@ -145,11 +149,10 @@ export function TwinRoutineFormCard({
           <select
             id={`${prefix}-vent`}
             value={config.homeVentilation}
-            onChange={(e) =>
-              onChange({
-                homeVentilation: e.target.value as 'home-open-windows' | 'home-closed-windows',
-              })
-            }
+            onChange={(e) => {
+              const ventilation = e.target.value;
+              if (isHomeVentilation(ventilation)) onChange({ homeVentilation: ventilation });
+            }}
             className="w-full rounded-xl border border-border bg-[#0b131b] px-2.5 py-2 text-xs font-semibold text-slate-100"
           >
             <option value="home-closed-windows">

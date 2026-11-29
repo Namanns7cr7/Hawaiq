@@ -23,10 +23,12 @@ import { ScheduleTimelineCard } from '@/components/planner/ScheduleTimelineCard'
 import { GlassCard } from '@/components/ui/GlassCard';
 import { getAqiBand } from '@/lib/aqi/epa';
 import { useHawaIQ } from '@/lib/hawaiq-context';
+import { householdToPlannerInput } from '@/lib/household/household-config';
 import {
   buildDeterministicFamilyRoutinePlan,
   type FamilyRoutinePlan,
 } from '@/lib/planner/family-routine-planner';
+import { parsePlannerResponse } from '@/lib/validation/api-responses';
 
 export function FamilyPlannerScreen() {
   const { cities, selectedCity, selectCity, household, updateHousehold, toggleFamilyMember } =
@@ -35,32 +37,16 @@ export function FamilyPlannerScreen() {
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
 
+  const plannerInput = useMemo(
+    () => householdToPlannerInput(selectedCity.id, household),
+    [selectedCity.id, household]
+  );
   const deterministicPlan = useMemo(
-    () =>
-      buildDeterministicFamilyRoutinePlan(selectedCity, {
-        cityId: selectedCity.id,
-        members: household.members,
-        constraints: {
-          schoolRun: household.schoolRun,
-          officeCommute: household.officeCommute,
-          commuteMode: household.commuteMode,
-          outdoorExerciseMinutes: household.outdoorExerciseMinutes,
-          hasHepaPurifier: household.hasHepaPurifier,
-          availableMask: household.availableMask,
-          naturalVentilationPreferred: household.naturalVentilationPreferred,
-          monthlyBudgetInr: household.monthlyBudgetInr,
-          morningRunHour: household.morningRunHour,
-          commuteHour: household.commuteHour,
-          childrenCount: household.childrenCount,
-        },
-      }),
-    [selectedCity, household]
+    () => buildDeterministicFamilyRoutinePlan(selectedCity, plannerInput),
+    [selectedCity, plannerInput]
   );
 
-  const activePlan =
-    aiPlanOverride && aiPlanOverride.cityId === selectedCity.id
-      ? aiPlanOverride
-      : deterministicPlan;
+  const activePlan = aiPlanOverride?.cityId === selectedCity.id ? aiPlanOverride : deterministicPlan;
 
   const band = getAqiBand(selectedCity.aqi);
 
@@ -112,32 +98,17 @@ export function FamilyPlannerScreen() {
       const res = await fetch('/api/planner', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          cityId: selectedCity.id,
-          members: household.members,
-          constraints: {
-            schoolRun: household.schoolRun,
-            officeCommute: household.officeCommute,
-            commuteMode: household.commuteMode,
-            outdoorExerciseMinutes: household.outdoorExerciseMinutes,
-            hasHepaPurifier: household.hasHepaPurifier,
-            availableMask: household.availableMask,
-            naturalVentilationPreferred: household.naturalVentilationPreferred,
-            monthlyBudgetInr: household.monthlyBudgetInr,
-            morningRunHour: household.morningRunHour,
-            commuteHour: household.commuteHour,
-            childrenCount: household.childrenCount,
-          },
-        }),
+        body: JSON.stringify(plannerInput),
       });
       if (!res.ok) {
         setAiNotice(`Unable to refresh server summary (HTTP ${res.status}). Showing deterministic schedule.`);
         return;
       }
-      const data: unknown = await res.json();
-      if (typeof data === 'object' && data !== null && 'plan' in data) {
-        const planObj = (data as { plan?: FamilyRoutinePlan }).plan;
-        if (planObj) setAiPlanOverride(planObj);
+      const plan = parsePlannerResponse(await res.json());
+      if (plan) {
+        setAiPlanOverride(plan);
+      } else {
+        setAiNotice('Server returned an unexpected plan format. Showing deterministic schedule.');
       }
     } catch {
       setAiNotice('Network error reaching planner API. Showing deterministic schedule.');

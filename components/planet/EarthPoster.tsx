@@ -103,20 +103,15 @@ export function EarthPoster({
 
 /** One copy-strip of an equirectangular map, slid so `shift` centres the view. */
 function MapStrip({ url, shift, spinning }: { url: string; shift: number; spinning: boolean }) {
-  return (
-    <div
-      className={`absolute inset-y-0 left-0 ${spinning ? styles.posterSpin : ''}`}
-      style={
-        {
-          width: `${COPIES * 200}%`,
-          backgroundImage: `url(${url})`,
-          backgroundSize: `${100 / COPIES}% 100%`,
-          backgroundRepeat: 'repeat-x',
-          transform: `translateX(${shift}%)`,
-          '--poster-from': `${shift}%`,
-          '--poster-to': `${shift + 100 / COPIES}%`,
-        } as React.CSSProperties
-      }
-    />
-  );
+  // --poster-from / --poster-to drive the CSS spin keyframes in planet.module.css.
+  const style: React.CSSProperties & Record<'--poster-from' | '--poster-to', string> = {
+    width: `${COPIES * 200}%`,
+    backgroundImage: `url(${url})`,
+    backgroundSize: `${100 / COPIES}% 100%`,
+    backgroundRepeat: 'repeat-x',
+    transform: `translateX(${shift}%)`,
+    '--poster-from': `${shift}%`,
+    '--poster-to': `${shift + 100 / COPIES}%`,
+  };
+  return <div className={`absolute inset-y-0 left-0 ${spinning ? styles.posterSpin : ''}`} style={style} />;
 }

@@ -722,25 +722,17 @@ export function buildCalibratedCitySnapshot(
   const { aqi, dominantPollutant } = compositeAqi(pm25, pm10, no2, o3);
   const hourly = buildDiurnalHourlyProfile(seed, pm25, pm10, now);
 
-  return {
-    id: seed.id,
-    name: seed.name,
-    country: seed.country,
-    iso: seed.iso,
-    region: seed.region,
-    at: seed.at,
-    timezone: seed.timezone,
-    aqi,
-    dominantPollutant,
-    pm25,
-    pm10,
-    no2,
-    o3,
-    co: Number((0.25 + pm25 * 0.008).toFixed(2)),
-    temperatureC: seed.baseTempC,
-    humidityPct: hourly[localHour]?.humidityPct ?? seed.baseHumidityPct,
-    windKph: hourly[localHour]?.windKph ?? seed.baseWindKph,
-    windDirectionDeg: seed.windDirectionDeg,
+  return assembleCitySnapshot(seed, {
+    readings: {
+      aqi,
+      dominantPollutant,
+      pm25,
+      pm10,
+      no2,
+      o3,
+      humidityPct: hourly[localHour]?.humidityPct,
+      windKph: hourly[localHour]?.windKph,
+    },
     hourly,
     source: {
       provider: 'calibrated-reference-baseline',
@@ -750,6 +742,56 @@ export function buildCalibratedCitySnapshot(
       isLive: false,
       stationNote: seed.stationNote,
     },
+  });
+}
+
+export interface SnapshotReadings {
+  aqi: number;
+  dominantPollutant: CityPollutionSnapshot['dominantPollutant'];
+  pm25: number;
+  pm10: number;
+  no2: number;
+  o3: number;
+  /** Optional overrides; default to the seed's calibrated baseline. */
+  humidityPct?: number;
+  windKph?: number;
+}
+
+/** Estimated CO (mg/m³) from PM2.5 when no direct CO reading is available. */
+export function estimateCoFromPm25(pm25: number): number {
+  return Number((0.25 + pm25 * 0.008).toFixed(2));
+}
+
+/**
+ * Single place where a seed + readings become a `CityPollutionSnapshot`, so
+ * every provider (live or reference) emits an identical schema.
+ */
+export function assembleCitySnapshot(
+  seed: CitySeed,
+  parts: { readings: SnapshotReadings; hourly: HourlyAqiPoint[]; source: CityPollutionSnapshot['source'] }
+): CityPollutionSnapshot {
+  const { readings, hourly, source } = parts;
+  return {
+    id: seed.id,
+    name: seed.name,
+    country: seed.country,
+    iso: seed.iso,
+    region: seed.region,
+    at: seed.at,
+    timezone: seed.timezone,
+    aqi: readings.aqi,
+    dominantPollutant: readings.dominantPollutant,
+    pm25: readings.pm25,
+    pm10: readings.pm10,
+    no2: readings.no2,
+    o3: readings.o3,
+    co: estimateCoFromPm25(readings.pm25),
+    temperatureC: seed.baseTempC,
+    humidityPct: readings.humidityPct ?? seed.baseHumidityPct,
+    windKph: readings.windKph ?? seed.baseWindKph,
+    windDirectionDeg: seed.windDirectionDeg,
+    hourly,
+    source,
   };
 }
 

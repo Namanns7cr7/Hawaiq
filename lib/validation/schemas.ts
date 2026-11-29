@@ -20,6 +20,9 @@ import type {
   HomeLabInput,
 } from '@/lib/home-lab/indoor-air-lab';
 import type { RoutinePlannerInput } from '@/lib/planner/family-routine-planner';
+import { isOneOf, isRecord } from './guards';
+
+export { isRecord };
 
 export type BudgetBandInr = '0' | '500' | '3500' | '15000';
 
@@ -27,80 +30,50 @@ export type ValidationResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: string; fieldErrors?: Record<string, string> };
 
-export const VALID_FAMILY_ROLES: readonly FamilyMemberRole[] = [
+const OBJECT_BODY_REQUIRED = 'Request body must be a JSON object';
+const DEFAULT_CITY_ID = 'delhi';
+const DEFAULT_HOUSEHOLD_KEY = 'default-household';
+const DEFAULT_MEMBERS: FamilyMemberRole[] = ['adult', 'child'];
+
+export const isFamilyMemberRole = isOneOf<FamilyMemberRole>([
   'toddler',
   'child',
   'adult',
   'senior',
   'asthmatic',
   'pregnant',
-];
-
-export const VALID_COMMUTE_MODES: readonly CommuteModeId[] = [
+]);
+export const isCommuteModeId = isOneOf<CommuteModeId>([
   'transit-open',
   'private-car-open',
   'transit-ac',
   'metro-rail',
   'walk-cycle',
-];
+]);
+export const isMaskGrade = isOneOf<MaskGrade>(['none', 'cloth-surgical', 'kn95-kf94', 'n95-fit']);
+export const isBudgetBandInr = isOneOf<BudgetBandInr>(['0', '500', '3500', '15000']);
+export const isEnvelopeSealing = isOneOf<EnvelopeSealing>(['leaky', 'standard', 'tight']);
+export const isCookingSource = isOneOf<CookingSource>(['none', 'electric-induction', 'gas-unvented', 'frying-incense']);
+export const isBudgetTier = isOneOf<BudgetTier>(['zero-cost', 'budget-diy', 'mid-hepa', 'whole-home']);
+export const isExerciseMode = isOneOf<ExerciseMode>(['outdoor', 'indoor']);
+export const isHomeVentilation = isOneOf<TwinScenarioInput['baseline']['homeVentilation']>([
+  'home-open-windows',
+  'home-closed-windows',
+]);
 
-export const VALID_MASK_GRADES: readonly MaskGrade[] = [
-  'none',
-  'cloth-surgical',
-  'kn95-kf94',
-  'n95-fit',
-];
-
-export const VALID_BUDGET_BANDS_INR: readonly BudgetBandInr[] = ['0', '500', '3500', '15000'];
-export const VALID_SEALING_MODES: readonly EnvelopeSealing[] = ['leaky', 'standard', 'tight'];
-export const VALID_COOKING_SOURCES: readonly CookingSource[] = [
-  'none',
-  'electric-induction',
-  'gas-unvented',
-  'frying-incense',
-];
-export const VALID_BUDGET_TIERS: readonly BudgetTier[] = [
-  'zero-cost',
-  'budget-diy',
-  'mid-hepa',
-  'whole-home',
-];
-export const VALID_EXERCISE_MODES: readonly ExerciseMode[] = ['outdoor', 'indoor'];
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+function readBoolean(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
 }
 
-export function isFamilyMemberRole(value: unknown): value is FamilyMemberRole {
-  return typeof value === 'string' && VALID_FAMILY_ROLES.includes(value as FamilyMemberRole);
+/** Strip a household key to a safe storage identifier, or fall back to the shared default. */
+export function sanitizeHouseholdKey(raw: unknown): string {
+  if (typeof raw !== 'string') return DEFAULT_HOUSEHOLD_KEY;
+  return raw.trim().replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 80) || DEFAULT_HOUSEHOLD_KEY;
 }
 
-export function isCommuteModeId(value: unknown): value is CommuteModeId {
-  return typeof value === 'string' && VALID_COMMUTE_MODES.includes(value as CommuteModeId);
-}
-
-export function isMaskGrade(value: unknown): value is MaskGrade {
-  return typeof value === 'string' && VALID_MASK_GRADES.includes(value as MaskGrade);
-}
-
-export function isBudgetBandInr(value: unknown): value is BudgetBandInr {
-  return typeof value === 'string' && VALID_BUDGET_BANDS_INR.includes(value as BudgetBandInr);
-}
-
-export function isEnvelopeSealing(value: unknown): value is EnvelopeSealing {
-  return typeof value === 'string' && VALID_SEALING_MODES.includes(value as EnvelopeSealing);
-}
-
-export function isCookingSource(value: unknown): value is CookingSource {
-  return typeof value === 'string' && VALID_COOKING_SOURCES.includes(value as CookingSource);
-}
-
-export function isBudgetTier(value: unknown): value is BudgetTier {
-  return typeof value === 'string' && VALID_BUDGET_TIERS.includes(value as BudgetTier);
-}
-
-export function isExerciseMode(value: unknown): value is ExerciseMode {
-  return typeof value === 'string' && VALID_EXERCISE_MODES.includes(value as ExerciseMode);
+function sanitizeMembers(raw: unknown): FamilyMemberRole[] {
+  const valid = Array.isArray(raw) ? raw.filter(isFamilyMemberRole) : [];
+  return valid.length > 0 ? valid : [...DEFAULT_MEMBERS];
 }
 
 function readOptionalNumber(
@@ -119,10 +92,27 @@ function readOptionalNumber(
   return Math.max(min, Math.min(max, value));
 }
 
-function sanitizeCityId(raw: unknown, fallback = 'delhi'): string {
+/** Like `readOptionalNumber`, but keeps "absent" as `undefined` and rounds present values. */
+function readOptionalRoundedNumber(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+  fieldName: string,
+  errors: Record<string, string>
+): number | undefined {
+  if (value === undefined) return undefined;
+  return Math.round(readOptionalNumber(value, fallback, min, max, fieldName, errors));
+}
+
+function sanitizeCityId(raw: unknown, fallback = DEFAULT_CITY_ID): string {
   if (typeof raw !== 'string') return fallback;
   const cleaned = raw.trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
   return cleaned || fallback;
+}
+
+function hasErrors(fieldErrors: Record<string, string>): boolean {
+  return Object.keys(fieldErrors).length > 0;
 }
 
 export interface ValidatedAqiQuery {
@@ -143,12 +133,14 @@ export function validateAqiQuery(searchParams: URLSearchParams): ValidationResul
   return {
     ok: true,
     data: {
-      cityId: sanitizeCityId(searchParams.get('cityId') ?? searchParams.get('city'), 'delhi'),
+      cityId: sanitizeCityId(searchParams.get('cityId') ?? searchParams.get('city')),
       mode: rawMode,
       refresh: searchParams.get('refresh') === 'true',
     },
   };
 }
+
+export const MAX_ASSISTANT_REQUEST_CHARS = 1500;
 
 export interface ValidatedAssistantRequest {
   message: string;
@@ -161,7 +153,7 @@ export function validateAssistantRequest(
   body: unknown
 ): ValidationResult<ValidatedAssistantRequest> {
   if (!isRecord(body)) {
-    return { ok: false, error: 'Request body must be a JSON object' };
+    return { ok: false, error: OBJECT_BODY_REQUIRED };
   }
   const message = typeof body.message === 'string' ? body.message.trim() : '';
   if (!message) {
@@ -171,11 +163,11 @@ export function validateAssistantRequest(
       fieldErrors: { message: 'Message cannot be empty' },
     };
   }
-  if (message.length > 1500) {
+  if (message.length > MAX_ASSISTANT_REQUEST_CHARS) {
     return {
       ok: false,
-      error: 'Message exceeds maximum length of 1500 characters',
-      fieldErrors: { message: 'Maximum length is 1500 characters' },
+      error: `Message exceeds maximum length of ${MAX_ASSISTANT_REQUEST_CHARS} characters`,
+      fieldErrors: { message: `Maximum length is ${MAX_ASSISTANT_REQUEST_CHARS} characters` },
     };
   }
 
@@ -183,7 +175,7 @@ export function validateAssistantRequest(
     ok: true,
     data: {
       message,
-      cityId: sanitizeCityId(body.cityId, 'delhi'),
+      cityId: sanitizeCityId(body.cityId),
       profile: isFamilyMemberRole(body.profile) ? body.profile : undefined,
       budgetInr: isBudgetBandInr(body.budgetInr) ? body.budgetInr : undefined,
     },
@@ -192,15 +184,11 @@ export function validateAssistantRequest(
 
 export function validatePlannerRequest(body: unknown): ValidationResult<RoutinePlannerInput> {
   if (!isRecord(body)) {
-    return { ok: false, error: 'Request body must be a JSON object' };
+    return { ok: false, error: OBJECT_BODY_REQUIRED };
   }
 
   const fieldErrors: Record<string, string> = {};
-  const cityId = sanitizeCityId(body.cityId, 'delhi');
-  const rawMembers = Array.isArray(body.members) ? body.members : ['adult', 'child'];
-  const validMembers = rawMembers.filter(isFamilyMemberRole);
   const c = isRecord(body.constraints) ? body.constraints : {};
-
   const outdoorExerciseMinutes = readOptionalNumber(
     c.outdoorExerciseMinutes,
     45,
@@ -209,39 +197,27 @@ export function validatePlannerRequest(body: unknown): ValidationResult<RoutineP
     'outdoorExerciseMinutes',
     fieldErrors
   );
-  const morningRunHour =
-    c.morningRunHour !== undefined
-      ? Math.round(readOptionalNumber(c.morningRunHour, 7, 0, 23, 'morningRunHour', fieldErrors))
-      : undefined;
-  const commuteHour =
-    c.commuteHour !== undefined
-      ? Math.round(readOptionalNumber(c.commuteHour, 9, 0, 23, 'commuteHour', fieldErrors))
-      : undefined;
-  const childrenCount =
-    c.childrenCount !== undefined
-      ? Math.round(readOptionalNumber(c.childrenCount, 1, 0, 10, 'childrenCount', fieldErrors))
-      : undefined;
+  const morningRunHour = readOptionalRoundedNumber(c.morningRunHour, 7, 0, 23, 'morningRunHour', fieldErrors);
+  const commuteHour = readOptionalRoundedNumber(c.commuteHour, 9, 0, 23, 'commuteHour', fieldErrors);
+  const childrenCount = readOptionalRoundedNumber(c.childrenCount, 1, 0, 10, 'childrenCount', fieldErrors);
 
-  if (Object.keys(fieldErrors).length > 0) {
+  if (hasErrors(fieldErrors)) {
     return { ok: false, error: 'Invalid planner parameters', fieldErrors };
   }
 
   return {
     ok: true,
     data: {
-      cityId,
-      members: validMembers.length > 0 ? validMembers : ['adult', 'child'],
+      cityId: sanitizeCityId(body.cityId),
+      members: sanitizeMembers(body.members),
       constraints: {
-        schoolRun: typeof c.schoolRun === 'boolean' ? c.schoolRun : true,
-        officeCommute: typeof c.officeCommute === 'boolean' ? c.officeCommute : true,
+        schoolRun: readBoolean(c.schoolRun, true),
+        officeCommute: readBoolean(c.officeCommute, true),
         commuteMode: isCommuteModeId(c.commuteMode) ? c.commuteMode : 'transit-ac',
         outdoorExerciseMinutes,
-        hasHepaPurifier: typeof c.hasHepaPurifier === 'boolean' ? c.hasHepaPurifier : true,
+        hasHepaPurifier: readBoolean(c.hasHepaPurifier, true),
         availableMask: isMaskGrade(c.availableMask) ? c.availableMask : 'kn95-kf94',
-        naturalVentilationPreferred:
-          typeof c.naturalVentilationPreferred === 'boolean'
-            ? c.naturalVentilationPreferred
-            : false,
+        naturalVentilationPreferred: readBoolean(c.naturalVentilationPreferred, false),
         monthlyBudgetInr: isBudgetBandInr(c.monthlyBudgetInr) ? c.monthlyBudgetInr : undefined,
         morningRunHour,
         commuteHour,
@@ -256,100 +232,103 @@ export interface ValidatedTwinRequest {
   input: TwinScenarioInput;
 }
 
+type TwinRoutineConfig = TwinScenarioInput['baseline'];
+
+/** Defaults that distinguish the "current routine" from the "adjusted routine". */
+interface TwinRoutineDefaults {
+  outdoorExerciseHour: number;
+  commuteMode: CommuteModeId;
+  commuteMask: MaskGrade;
+  homeVentilation: TwinRoutineConfig['homeVentilation'];
+  homeHepaActive: boolean;
+  readHepaEfficiency: boolean;
+}
+
+const BASELINE_DEFAULTS: TwinRoutineDefaults = {
+  outdoorExerciseHour: 7,
+  commuteMode: 'transit-open',
+  commuteMask: 'none',
+  homeVentilation: 'home-open-windows',
+  homeHepaActive: false,
+  readHepaEfficiency: false,
+};
+
+const INTERVENTION_DEFAULTS: TwinRoutineDefaults = {
+  outdoorExerciseHour: 15,
+  commuteMode: 'metro-rail',
+  commuteMask: 'kn95-kf94',
+  homeVentilation: 'home-closed-windows',
+  homeHepaActive: true,
+  readHepaEfficiency: true,
+};
+
+function readHomeVentilation(
+  value: unknown,
+  fallback: TwinRoutineConfig['homeVentilation']
+): TwinRoutineConfig['homeVentilation'] {
+  return isHomeVentilation(value) ? value : fallback;
+}
+
+function readTwinRoutine(
+  raw: unknown,
+  prefix: 'baseline' | 'intervention',
+  defaults: TwinRoutineDefaults,
+  errors: Record<string, string>
+): TwinRoutineConfig {
+  const r = isRecord(raw) ? raw : {};
+  const routine: TwinRoutineConfig = {
+    outdoorExerciseHour: Math.round(
+      readOptionalNumber(r.outdoorExerciseHour, defaults.outdoorExerciseHour, 0, 23, `${prefix}.outdoorExerciseHour`, errors)
+    ),
+    outdoorExerciseDurationHours: readOptionalNumber(
+      r.outdoorExerciseDurationHours,
+      1,
+      0,
+      4,
+      `${prefix}.outdoorExerciseDurationHours`,
+      errors
+    ),
+    exerciseMode: isExerciseMode(r.exerciseMode) ? r.exerciseMode : 'outdoor',
+    commuteHoursPerDay: readOptionalNumber(r.commuteHoursPerDay, 2, 0, 4, `${prefix}.commuteHoursPerDay`, errors),
+    commuteMode: isCommuteModeId(r.commuteMode) ? r.commuteMode : defaults.commuteMode,
+    commuteMask: isMaskGrade(r.commuteMask) ? r.commuteMask : defaults.commuteMask,
+    homeVentilation: readHomeVentilation(r.homeVentilation, defaults.homeVentilation),
+    homeHepaActive: readBoolean(r.homeHepaActive, defaults.homeHepaActive),
+  };
+  if (defaults.readHepaEfficiency) {
+    routine.hepaRoomEfficiency = readOptionalNumber(
+      r.hepaRoomEfficiency,
+      0.68,
+      0,
+      0.95,
+      `${prefix}.hepaRoomEfficiency`,
+      errors
+    );
+  }
+  return routine;
+}
+
 export function validateTwinRequest(body: unknown): ValidationResult<ValidatedTwinRequest> {
   if (!isRecord(body)) {
-    return { ok: false, error: 'Request body must be a JSON object' };
+    return { ok: false, error: OBJECT_BODY_REQUIRED };
   }
 
   const fieldErrors: Record<string, string> = {};
-  const b = isRecord(body.baseline) ? body.baseline : {};
-  const i = isRecord(body.intervention) ? body.intervention : {};
+  const baseline = readTwinRoutine(body.baseline, 'baseline', BASELINE_DEFAULTS, fieldErrors);
+  const intervention = readTwinRoutine(body.intervention, 'intervention', INTERVENTION_DEFAULTS, fieldErrors);
 
-  const baselineExerciseHour = Math.round(
-    readOptionalNumber(b.outdoorExerciseHour, 7, 0, 23, 'baseline.outdoorExerciseHour', fieldErrors)
-  );
-  const baselineDuration = readOptionalNumber(
-    b.outdoorExerciseDurationHours,
-    1,
-    0,
-    4,
-    'baseline.outdoorExerciseDurationHours',
-    fieldErrors
-  );
-  const baselineCommuteHours = readOptionalNumber(
-    b.commuteHoursPerDay,
-    2,
-    0,
-    4,
-    'baseline.commuteHoursPerDay',
-    fieldErrors
-  );
-
-  const intExerciseHour = Math.round(
-    readOptionalNumber(i.outdoorExerciseHour, 15, 0, 23, 'intervention.outdoorExerciseHour', fieldErrors)
-  );
-  const intDuration = readOptionalNumber(
-    i.outdoorExerciseDurationHours,
-    1,
-    0,
-    4,
-    'intervention.outdoorExerciseDurationHours',
-    fieldErrors
-  );
-  const intCommuteHours = readOptionalNumber(
-    i.commuteHoursPerDay,
-    2,
-    0,
-    4,
-    'intervention.commuteHoursPerDay',
-    fieldErrors
-  );
-  const hepaRoomEfficiency = readOptionalNumber(
-    i.hepaRoomEfficiency,
-    0.68,
-    0,
-    0.95,
-    'intervention.hepaRoomEfficiency',
-    fieldErrors
-  );
-
-  if (Object.keys(fieldErrors).length > 0) {
+  if (hasErrors(fieldErrors)) {
     return { ok: false, error: 'Invalid exposure simulation request', fieldErrors };
   }
 
   return {
     ok: true,
     data: {
-      cityId: sanitizeCityId(body.cityId, 'delhi'),
+      cityId: sanitizeCityId(body.cityId),
       input: {
         profile: isFamilyMemberRole(body.profile) ? body.profile : 'adult',
-        baseline: {
-          outdoorExerciseHour: baselineExerciseHour,
-          outdoorExerciseDurationHours: baselineDuration,
-          exerciseMode: isExerciseMode(b.exerciseMode) ? b.exerciseMode : 'outdoor',
-          commuteHoursPerDay: baselineCommuteHours,
-          commuteMode: isCommuteModeId(b.commuteMode) ? b.commuteMode : 'transit-open',
-          commuteMask: isMaskGrade(b.commuteMask) ? b.commuteMask : 'none',
-          homeVentilation:
-            b.homeVentilation === 'home-closed-windows'
-              ? 'home-closed-windows'
-              : 'home-open-windows',
-          homeHepaActive: typeof b.homeHepaActive === 'boolean' ? b.homeHepaActive : false,
-        },
-        intervention: {
-          outdoorExerciseHour: intExerciseHour,
-          outdoorExerciseDurationHours: intDuration,
-          exerciseMode: isExerciseMode(i.exerciseMode) ? i.exerciseMode : 'outdoor',
-          commuteHoursPerDay: intCommuteHours,
-          commuteMode: isCommuteModeId(i.commuteMode) ? i.commuteMode : 'metro-rail',
-          commuteMask: isMaskGrade(i.commuteMask) ? i.commuteMask : 'kn95-kf94',
-          homeVentilation:
-            i.homeVentilation === 'home-open-windows'
-              ? 'home-open-windows'
-              : 'home-closed-windows',
-          homeHepaActive: typeof i.homeHepaActive === 'boolean' ? i.homeHepaActive : true,
-          hepaRoomEfficiency,
-        },
+        baseline,
+        intervention,
       },
     },
   };
@@ -357,23 +336,16 @@ export function validateTwinRequest(body: unknown): ValidationResult<ValidatedTw
 
 export function validateHomeLabRequest(body: unknown): ValidationResult<HomeLabInput> {
   if (!isRecord(body)) {
-    return { ok: false, error: 'Request body must be a JSON object' };
+    return { ok: false, error: OBJECT_BODY_REQUIRED };
   }
 
   const fieldErrors: Record<string, string> = {};
   const outdoorPm25 = readOptionalNumber(body.outdoorPm25, 110, 1, 1000, 'outdoorPm25', fieldErrors);
   const roomAreaM2 = readOptionalNumber(body.roomAreaM2, 20, 4, 250, 'roomAreaM2', fieldErrors);
-  const ceilingHeightM = readOptionalNumber(
-    body.ceilingHeightM,
-    2.8,
-    2,
-    6,
-    'ceilingHeightM',
-    fieldErrors
-  );
+  const ceilingHeightM = readOptionalNumber(body.ceilingHeightM, 2.8, 2, 6, 'ceilingHeightM', fieldErrors);
   const targetAch = readOptionalNumber(body.targetAch, 5, 2, 10, 'targetAch', fieldErrors);
 
-  if (Object.keys(fieldErrors).length > 0) {
+  if (hasErrors(fieldErrors)) {
     return { ok: false, error: 'Failed to calculate Home Air Lab scenario', fieldErrors };
   }
 
@@ -384,9 +356,7 @@ export function validateHomeLabRequest(body: unknown): ValidationResult<HomeLabI
       roomAreaM2,
       ceilingHeightM,
       sealing: isEnvelopeSealing(body.sealing) ? body.sealing : 'standard',
-      cookingSource: isCookingSource(body.cookingSource)
-        ? body.cookingSource
-        : 'electric-induction',
+      cookingSource: isCookingSource(body.cookingSource) ? body.cookingSource : 'electric-induction',
       budgetTier: isBudgetTier(body.budgetTier) ? body.budgetTier : 'mid-hepa',
       targetAch,
     },
@@ -404,23 +374,15 @@ export function validateProfileRequest(
   body: unknown
 ): ValidationResult<ValidatedProfileRequest> {
   if (!isRecord(body)) {
-    return { ok: false, error: 'Request body must be a JSON object' };
+    return { ok: false, error: OBJECT_BODY_REQUIRED };
   }
-
-  const rawKey =
-    typeof body.householdKey === 'string' && body.householdKey.trim()
-      ? body.householdKey.trim().replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 80)
-      : 'default-household';
-
-  const rawMembers = Array.isArray(body.members) ? body.members : ['adult', 'child'];
-  const members = rawMembers.filter(isFamilyMemberRole);
 
   return {
     ok: true,
     data: {
-      householdKey: rawKey || 'default-household',
-      defaultCityId: sanitizeCityId(body.defaultCityId, 'delhi'),
-      members: members.length > 0 ? members : ['adult', 'child'],
+      householdKey: sanitizeHouseholdKey(body.householdKey),
+      defaultCityId: sanitizeCityId(body.defaultCityId),
+      members: sanitizeMembers(body.members),
       constraints: isRecord(body.constraints) ? body.constraints : {},
     },
   };

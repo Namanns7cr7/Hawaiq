@@ -29,10 +29,7 @@ export function CityDirectoryCard({
     const query = citySearch.trim().toLowerCase();
     const list = cities.filter((c) => {
       if (regionFilter !== 'ALL' && c.region !== regionFilter) return false;
-      if (query && !c.name.toLowerCase().includes(query) && !c.country.toLowerCase().includes(query)) {
-        return false;
-      }
-      return true;
+      return !query || c.name.toLowerCase().includes(query) || c.country.toLowerCase().includes(query);
     });
     if (sortBy === 'high') list.sort((a, b) => b.aqi - a.aqi);
     if (sortBy === 'low') list.sort((a, b) => a.aqi - b.aqi);

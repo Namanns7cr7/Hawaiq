@@ -2,54 +2,28 @@
  * Typed API Error Utilities & Safe HTTP Response Helpers.
  *
  * Ensures API route handlers format validation, rate-limit, and unexpected
- * server errors consistently without leaking stack traces or secrets.
+ * server errors consistently without leaking stack traces, upstream error
+ * messages, or secrets to clients. Unexpected errors are logged server-side.
  */
 
 import { NextResponse } from 'next/server';
 
-export type ApiErrorCode =
-  | 'BAD_REQUEST'
-  | 'RATE_LIMITED'
-  | 'INTERNAL_ERROR';
+export type ApiErrorCode = 'BAD_REQUEST' | 'RATE_LIMITED' | 'INTERNAL_ERROR';
 
 export interface ApiErrorBody {
   error: string;
   code: ApiErrorCode;
-  detail?: string;
   fieldErrors?: Record<string, string>;
-}
-
-export class AppValidationError extends Error {
-  readonly code: ApiErrorCode = 'BAD_REQUEST';
-  readonly fieldErrors?: Record<string, string>;
-
-  constructor(message: string, fieldErrors?: Record<string, string>) {
-    super(message);
-    this.name = 'AppValidationError';
-    this.fieldErrors = fieldErrors;
-  }
-}
-
-export function formatErrorDetail(err: unknown): string {
-  if (err instanceof Error) {
-    return err.message;
-  }
-  if (typeof err === 'string') {
-    return err;
-  }
-  return 'Unknown error';
 }
 
 export function badRequestResponse(
   message: string,
-  fieldErrors?: Record<string, string>,
-  detail?: string
+  fieldErrors?: Record<string, string>
 ): NextResponse<ApiErrorBody> {
   return NextResponse.json(
     {
       error: message,
       code: 'BAD_REQUEST',
-      ...(detail ? { detail } : {}),
       ...(fieldErrors && Object.keys(fieldErrors).length > 0 ? { fieldErrors } : {}),
     },
     { status: 400 }
@@ -72,16 +46,14 @@ export function rateLimitResponse(retryAfterSec: number): NextResponse<ApiErrorB
   );
 }
 
-export function serverErrorResponse(
-  message: string,
-  err?: unknown
-): NextResponse<ApiErrorBody> {
-  return NextResponse.json(
-    {
-      error: message,
-      code: 'INTERNAL_ERROR',
-      ...(err !== undefined ? { detail: formatErrorDetail(err) } : {}),
-    },
-    { status: 500 }
-  );
+/**
+ * 500 response with a caller-chosen public message. The underlying error is
+ * logged (name + message only) but never serialized into the response body.
+ */
+export function serverErrorResponse(message: string, err?: unknown): NextResponse<ApiErrorBody> {
+  if (err !== undefined) {
+    const summary = err instanceof Error ? `${err.name}: ${err.message}` : typeof err === 'string' ? err : 'Non-Error thrown';
+    console.error(`[api] ${message} — ${summary}`);
+  }
+  return NextResponse.json({ error: message, code: 'INTERNAL_ERROR' }, { status: 500 });
 }

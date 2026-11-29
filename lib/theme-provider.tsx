@@ -4,9 +4,14 @@ import { createContext, useContext, useEffect, useState, useCallback } from 'rea
 
 type Theme = 'light' | 'dark';
 
+const isTheme = (value: unknown): value is Theme => value === 'light' || value === 'dark';
+
+/** Outside a provider, toggling is a deliberate no-op (the default theme is fixed). */
+const IGNORE_TOGGLE = (): void => undefined;
+
 const ThemeCtx = createContext<{ theme: Theme; toggle: () => void }>({
   theme: 'dark',
-  toggle: () => {},
+  toggle: IGNORE_TOGGLE,
 });
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
@@ -14,9 +19,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    const stored = sessionStorage.getItem('hawaiq-theme') as Theme | null;
-    const initial: Theme = stored ?? 'dark';
-    setTheme(initial);
+    const stored = sessionStorage.getItem('hawaiq-theme');
+    setTheme(isTheme(stored) ? stored : 'dark');
     setReady(true);
   }, []);
 

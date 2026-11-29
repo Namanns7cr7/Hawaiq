@@ -311,51 +311,89 @@ export interface DigitalTwinComparisonResult {
   assumptions: string[];
 }
 
-function resolveHourState(
-  hour: number,
-  cfg: TwinRoutineConfig,
-  hepaEff: number
-): {
+interface HourState {
   env: MicroEnvironment;
   activity: ActivityLevel;
   mask: MaskGrade;
+  /** Fractional PM reduction from a running room purifier (0 = none). */
   purifierRed: number;
   contextLabel: string;
-} {
-  const exStart = ((cfg.outdoorExerciseHour % 24) + 24) % 24;
-  const exDur = Math.max(0, Math.min(4, Math.round(cfg.outdoorExerciseDurationHours)));
-  const isExerciseHour =
-    exDur > 0 &&
-    Array.from({ length: exDur }, (_, i) => (exStart + i) % 24).includes(hour);
+}
 
-  if (isExerciseHour) {
-    if (cfg.exerciseMode === 'indoor') {
-      return {
-        env: cfg.homeVentilation,
-        activity: 'moderate',
-        mask: 'none',
-        purifierRed: cfg.homeHepaActive ? hepaEff : 0,
-        contextLabel: cfg.homeHepaActive
-          ? 'Indoor Exercise (Filtered Room)'
-          : 'Indoor Exercise (Unfiltered Room)',
-      };
-    }
+/** An at-home period: activity level, purifier duty factor, and [filtered, unfiltered] labels. */
+interface HomePeriod {
+  activity: ActivityLevel;
+  purifierDuty: number;
+  labels: readonly [withHepa: string, withoutHepa: string];
+}
+
+const INDOOR_EXERCISE: HomePeriod = {
+  activity: 'moderate',
+  purifierDuty: 1,
+  labels: ['Indoor Exercise (Filtered Room)', 'Indoor Exercise (Unfiltered Room)'],
+};
+const SLEEP: HomePeriod = { activity: 'sleep', purifierDuty: 1, labels: ['Sleep (HEPA Active)', 'Sleep (No Purifier)'] };
+/** Daytime purifiers run less (doors opening, people moving), so only 85% duty. */
+const DAYTIME: HomePeriod = {
+  activity: 'light',
+  purifierDuty: 0.85,
+  labels: ['Indoor Daytime (HEPA Active)', 'Indoor Daytime'],
+};
+const EVENING: HomePeriod = { activity: 'rest', purifierDuty: 1, labels: ['Home Evening (HEPA Active)', 'Home Evening'] };
+
+const MORNING_COMMUTE_START = 8;
+const EVENING_COMMUTE_START = 18;
+const MAX_SCHEDULED_HOURS = 4;
+
+function clampScheduledHours(hours: number): number {
+  return Math.max(0, Math.min(MAX_SCHEDULED_HOURS, Math.round(hours)));
+}
+
+function isExerciseHour(hour: number, cfg: TwinRoutineConfig): boolean {
+  const start = ((cfg.outdoorExerciseHour % 24) + 24) % 24;
+  const duration = clampScheduledHours(cfg.outdoorExerciseDurationHours);
+  return Array.from({ length: duration }, (_, i) => (start + i) % 24).includes(hour);
+}
+
+/** Commute time is split between a morning leg (rounded up) and an evening leg. */
+function isCommuteHour(hour: number, cfg: TwinRoutineConfig): boolean {
+  const total = clampScheduledHours(cfg.commuteHoursPerDay);
+  const inLeg = (start: number, length: number) => hour >= start && hour < start + length;
+  return inLeg(MORNING_COMMUTE_START, Math.ceil(total / 2)) || inLeg(EVENING_COMMUTE_START, Math.floor(total / 2));
+}
+
+function homePeriodFor(hour: number): HomePeriod {
+  if (hour >= 22 || hour < 6) return SLEEP;
+  if (hour >= 9 && hour < 17) return DAYTIME;
+  return EVENING;
+}
+
+function homeState(period: HomePeriod, cfg: TwinRoutineConfig, hepaEff: number): HourState {
+  const [withHepa, withoutHepa] = period.labels;
+  return {
+    env: cfg.homeVentilation,
+    activity: period.activity,
+    mask: 'none',
+    purifierRed: cfg.homeHepaActive ? hepaEff * period.purifierDuty : 0,
+    contextLabel: cfg.homeHepaActive ? withHepa : withoutHepa,
+  };
+}
+
+/** Where the person is, how hard they breathe, and what protects them during `hour`. */
+function resolveHourState(hour: number, cfg: TwinRoutineConfig, hepaEff: number): HourState {
+  if (isExerciseHour(hour, cfg)) {
+    if (cfg.exerciseMode === 'indoor') return homeState(INDOOR_EXERCISE, cfg, hepaEff);
     return {
       env: 'outdoor-park',
       activity: 'moderate',
+      // A fitted N95 is uncomfortable during exercise; assume a KN95 is worn instead.
       mask: cfg.commuteMask === 'n95-fit' ? 'kn95-kf94' : 'none',
       purifierRed: 0,
       contextLabel: 'Outdoor Exercise',
     };
   }
 
-  const commuteTotal = Math.max(0, Math.min(4, Math.round(cfg.commuteHoursPerDay)));
-  const morningCommuteHours = Math.ceil(commuteTotal / 2);
-  const eveningCommuteHours = Math.floor(commuteTotal / 2);
-  const isMorningCommute = hour >= 8 && hour < 8 + morningCommuteHours;
-  const isEveningCommute = hour >= 18 && hour < 18 + eveningCommuteHours;
-
-  if (isMorningCommute || isEveningCommute) {
+  if (isCommuteHour(hour, cfg)) {
     const meta = MICROENVIRONMENT_FACTORS[cfg.commuteMode];
     return {
       env: cfg.commuteMode,
@@ -366,33 +404,59 @@ function resolveHourState(
     };
   }
 
-  if (hour >= 22 || hour < 6) {
-    return {
-      env: cfg.homeVentilation,
-      activity: 'sleep',
-      mask: 'none',
-      purifierRed: cfg.homeHepaActive ? hepaEff : 0,
-      contextLabel: cfg.homeHepaActive ? 'Sleep (HEPA Active)' : 'Sleep (No Purifier)',
-    };
-  }
+  return homeState(homePeriodFor(hour), cfg, hepaEff);
+}
 
-  if (hour >= 9 && hour < 17) {
-    return {
-      env: cfg.homeVentilation,
-      activity: 'light',
-      mask: 'none',
-      purifierRed: cfg.homeHepaActive ? hepaEff * 0.85 : 0,
-      contextLabel: cfg.homeHepaActive ? 'Indoor Daytime (HEPA Active)' : 'Indoor Daytime',
-    };
-  }
+interface HourDose {
+  effPm25: number;
+  effPm10: number;
+  dosePm25: number;
+  dosePm10: number;
+}
 
-  return {
-    env: cfg.homeVentilation,
-    activity: 'rest',
-    mask: 'none',
-    purifierRed: cfg.homeHepaActive ? hepaEff : 0,
-    contextLabel: cfg.homeHepaActive ? 'Home Evening (HEPA Active)' : 'Home Evening',
-  };
+/** Effective concentration = ambient × infiltration × (1 − mask) × (1 − purifier); dose = concentration × breathing rate. */
+function hourDose(
+  ambient: { pm25: number; pm10: number },
+  state: HourState,
+  profile: FamilyProfileMeta
+): HourDose {
+  const env = MICROENVIRONMENT_FACTORS[state.env];
+  const mask = MASK_EFFICIENCY[state.mask];
+  const ventilation = profile.ventilationM3PerHour[state.activity];
+  const effPm25 = ambient.pm25 * env.pm25Infiltration * (1 - mask.pm25Reduction) * (1 - state.purifierRed);
+  const effPm10 = ambient.pm10 * env.pm10Infiltration * (1 - mask.pm10Reduction) * (1 - state.purifierRed);
+  return { effPm25, effPm10, dosePm25: effPm25 * ventilation, dosePm10: effPm10 * ventilation };
+}
+
+/** Running 24-hour totals for one scenario. */
+class DoseAccumulator {
+  totalPm25 = 0;
+  totalPm10 = 0;
+  peakHourlyPm25 = 0;
+  effectivePm25Sum = 0;
+
+  add(dose: HourDose): void {
+    this.totalPm25 += dose.dosePm25;
+    this.totalPm10 += dose.dosePm10;
+    this.peakHourlyPm25 = Math.max(this.peakHourlyPm25, dose.dosePm25);
+    this.effectivePm25Sum += dose.effPm25;
+  }
+}
+
+const round1 = (value: number): number => Number(value.toFixed(1));
+const round2 = (value: number): number => Number(value.toFixed(2));
+const clampHepa = (value: number): number => Math.max(0, Math.min(0.85, value));
+
+/** Urban commute speed used to convert commute hours into km for CO₂ estimates. */
+const COMMUTE_KM_PER_HOUR = 16;
+/** Berkeley Earth rule of thumb: 22 µg/m³ PM2.5 for 24 h ≈ one cigarette. */
+const PM25_PER_CIGARETTE = 22;
+
+function commuteCo2GramsPerDay(cfg: TwinRoutineConfig): number {
+  const km = Math.max(0, Math.min(MAX_SCHEDULED_HOURS, cfg.commuteHoursPerDay)) * COMMUTE_KM_PER_HOUR;
+  // Optional chain kept as a runtime guard against unvalidated commute ids.
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+  return Math.round(km * (MICROENVIRONMENT_FACTORS[cfg.commuteMode]?.co2GramsPerKm ?? 0));
 }
 
 /**
@@ -402,88 +466,42 @@ export function calculateExposureDigitalTwin(
   city: CityPollutionSnapshot,
   input: TwinScenarioInput
 ): DigitalTwinComparisonResult {
+  // Runtime guard for unvalidated profile ids.
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
   const profile = FAMILY_PROFILES[input.profile] ?? FAMILY_PROFILES.adult;
-  const hepaEff = Math.max(0, Math.min(0.85, input.intervention.hepaRoomEfficiency ?? 0.68));
-  const baselineHepaEff = Math.max(0, Math.min(0.85, input.baseline.hepaRoomEfficiency ?? 0.65));
-
-  let baselineTotalPm25Ug = 0;
-  let interventionTotalPm25Ug = 0;
-  let baselineTotalPm10Ug = 0;
-  let interventionTotalPm10Ug = 0;
-  let baselinePeakHourlyUg = 0;
-  let interventionPeakHourlyUg = 0;
-  let baselineEffectivePm25Sum = 0;
-  let interventionEffectivePm25Sum = 0;
+  const hepaEff = clampHepa(input.intervention.hepaRoomEfficiency ?? 0.68);
+  const baselineHepaEff = clampHepa(input.baseline.hepaRoomEfficiency ?? 0.65);
+  const baselineAcc = new DoseAccumulator();
+  const interventionAcc = new DoseAccumulator();
 
   const hourly: HourlyTwinBreakdown[] = Array.from({ length: 24 }, (_, hour) => {
-    const pt = city.hourly[hour] ?? {
-      hour,
-      pm25: city.pm25,
-      pm10: city.pm10,
-      label: `${String(hour).padStart(2, '0')}:00`,
-    };
-
+    const pt = city.hourly[hour] ?? { pm25: city.pm25, pm10: city.pm10 };
     const bState = resolveHourState(hour, input.baseline, baselineHepaEff);
     const aState = resolveHourState(hour, input.intervention, hepaEff);
-
-    const bEnv = MICROENVIRONMENT_FACTORS[bState.env];
-    const aEnv = MICROENVIRONMENT_FACTORS[aState.env];
-    const bMask = MASK_EFFICIENCY[bState.mask];
-    const aMask = MASK_EFFICIENCY[aState.mask];
-
-    const bVent = profile.ventilationM3PerHour[bState.activity];
-    const aVent = profile.ventilationM3PerHour[aState.activity];
-
-    const bEffPm25 =
-      pt.pm25 * bEnv.pm25Infiltration * (1 - bMask.pm25Reduction) * (1 - bState.purifierRed);
-    const aEffPm25 =
-      pt.pm25 * aEnv.pm25Infiltration * (1 - aMask.pm25Reduction) * (1 - aState.purifierRed);
-
-    const bEffPm10 =
-      pt.pm10 * bEnv.pm10Infiltration * (1 - bMask.pm10Reduction) * (1 - bState.purifierRed);
-    const aEffPm10 =
-      pt.pm10 * aEnv.pm10Infiltration * (1 - aMask.pm10Reduction) * (1 - aState.purifierRed);
-
-    const bDosePm25 = bEffPm25 * bVent;
-    const aDosePm25 = aEffPm25 * aVent;
-    const bDosePm10 = bEffPm10 * bVent;
-    const aDosePm10 = aEffPm10 * aVent;
-
-    baselineTotalPm25Ug += bDosePm25;
-    interventionTotalPm25Ug += aDosePm25;
-    baselineTotalPm10Ug += bDosePm10;
-    interventionTotalPm10Ug += aDosePm10;
-    baselinePeakHourlyUg = Math.max(baselinePeakHourlyUg, bDosePm25);
-    interventionPeakHourlyUg = Math.max(interventionPeakHourlyUg, aDosePm25);
-    baselineEffectivePm25Sum += bEffPm25;
-    interventionEffectivePm25Sum += aEffPm25;
+    const bDose = hourDose(pt, bState, profile);
+    const aDose = hourDose(pt, aState, profile);
+    baselineAcc.add(bDose);
+    interventionAcc.add(aDose);
 
     return {
       hour,
       label: `${String(hour).padStart(2, '0')}:00`,
-      ambientPm25: Number(pt.pm25.toFixed(1)),
-      baselineEffectivePm25: Number(bEffPm25.toFixed(1)),
-      interventionEffectivePm25: Number(aEffPm25.toFixed(1)),
-      baselineInhaledUg: Number(bDosePm25.toFixed(1)),
-      interventionInhaledUg: Number(aDosePm25.toFixed(1)),
+      ambientPm25: round1(pt.pm25),
+      baselineEffectivePm25: round1(bDose.effPm25),
+      interventionEffectivePm25: round1(aDose.effPm25),
+      baselineInhaledUg: round1(bDose.dosePm25),
+      interventionInhaledUg: round1(aDose.dosePm25),
       baselineContext: bState.contextLabel,
       interventionContext: aState.contextLabel,
     };
   });
 
-  const bTotal = Number(baselineTotalPm25Ug.toFixed(1));
-  const aTotal = Number(interventionTotalPm25Ug.toFixed(1));
-  const avoided = Number(Math.max(0, bTotal - aTotal).toFixed(1));
-  const reductionPct = bTotal > 0 ? Number((((bTotal - aTotal) / bTotal) * 100).toFixed(1)) : 0;
-
-  const bMeanEff = Number((baselineEffectivePm25Sum / 24).toFixed(1));
-  const aMeanEff = Number((interventionEffectivePm25Sum / 24).toFixed(1));
-
-  // Separate commute CO2 emissions estimate (assumes 16 km/h urban commute speed)
-  const bKm = Math.max(0, Math.min(4, input.baseline.commuteHoursPerDay)) * 16;
-  const aKm = Math.max(0, Math.min(4, input.intervention.commuteHoursPerDay)) * 16;
-  const bCo2PerKm = MICROENVIRONMENT_FACTORS[input.baseline.commuteMode]?.co2GramsPerKm ?? 0;
-  const aCo2PerKm = MICROENVIRONMENT_FACTORS[input.intervention.commuteMode]?.co2GramsPerKm ?? 0;
+  const bTotal = round1(baselineAcc.totalPm25);
+  const aTotal = round1(interventionAcc.totalPm25);
+  const reductionPct = bTotal > 0 ? round1(((bTotal - aTotal) / bTotal) * 100) : 0;
+  const bMeanEff = round1(baselineAcc.effectivePm25Sum / 24);
+  const aMeanEff = round1(interventionAcc.effectivePm25Sum / 24);
+  const interventionMask = MASK_EFFICIENCY[input.intervention.commuteMask];
 
   return {
     cityId: city.id,
@@ -491,26 +509,26 @@ export function calculateExposureDigitalTwin(
     profile,
     baselineTotalPm25Ug: bTotal,
     interventionTotalPm25Ug: aTotal,
-    avoidedPm25Ug: avoided,
+    avoidedPm25Ug: round1(Math.max(0, bTotal - aTotal)),
     reductionPct,
-    baselineTotalPm10Ug: Number(baselineTotalPm10Ug.toFixed(1)),
-    interventionTotalPm10Ug: Number(interventionTotalPm10Ug.toFixed(1)),
-    baselinePeakHourlyUg: Number(baselinePeakHourlyUg.toFixed(1)),
-    interventionPeakHourlyUg: Number(interventionPeakHourlyUg.toFixed(1)),
+    baselineTotalPm10Ug: round1(baselineAcc.totalPm10),
+    interventionTotalPm10Ug: round1(interventionAcc.totalPm10),
+    baselinePeakHourlyUg: round1(baselineAcc.peakHourlyPm25),
+    interventionPeakHourlyUg: round1(interventionAcc.peakHourlyPm25),
     baselineEffectiveMeanPm25: bMeanEff,
     interventionEffectiveMeanPm25: aMeanEff,
-    baselineCo2GramsPerDay: Math.round(bKm * bCo2PerKm),
-    interventionCo2GramsPerDay: Math.round(aKm * aCo2PerKm),
-    baselineCigaretteEquivalent: Number((bMeanEff / 22).toFixed(2)),
-    interventionCigaretteEquivalent: Number((aMeanEff / 22).toFixed(2)),
-    whoDoseMultipleBefore: Number((bTotal / profile.whoReferenceDoseUgPerDay).toFixed(2)),
-    whoDoseMultipleAfter: Number((aTotal / profile.whoReferenceDoseUgPerDay).toFixed(2)),
+    baselineCo2GramsPerDay: commuteCo2GramsPerDay(input.baseline),
+    interventionCo2GramsPerDay: commuteCo2GramsPerDay(input.intervention),
+    baselineCigaretteEquivalent: round2(bMeanEff / PM25_PER_CIGARETTE),
+    interventionCigaretteEquivalent: round2(aMeanEff / PM25_PER_CIGARETTE),
+    whoDoseMultipleBefore: round2(bTotal / profile.whoReferenceDoseUgPerDay),
+    whoDoseMultipleAfter: round2(aTotal / profile.whoReferenceDoseUgPerDay),
     hourly,
     assumptions: [
       `Ambient hourly PM2.5 & PM10 profile from ${city.name} (${city.source.label}).`,
       `Breathing rates for ${profile.label} (${profile.ageRange}): sleep ${profile.ventilationM3PerHour.sleep} m³/h, light ${profile.ventilationM3PerHour.light} m³/h, moderate exercise ${profile.ventilationM3PerHour.moderate} m³/h (US EPA Exposure Factors Handbook Ch. 6).`,
       `Microenvironment infiltration factors: open windows 0.82×, closed windows 0.52×, open roadway 1.10×, private car AC recirculate 0.42×, enclosed metro 0.38× (Chen & Zhao 2011).`,
-      `Mask protection: ${MASK_EFFICIENCY[input.intervention.commuteMask].label} (${Math.round(MASK_EFFICIENCY[input.intervention.commuteMask].pm25Reduction * 100)}% PM2.5 capture).`,
+      `Mask protection: ${interventionMask.label} (${Math.round(interventionMask.pm25Reduction * 100)}% PM2.5 capture).`,
       `Personal exposure (µg PM2.5 inhaled) and transport carbon (g CO2e) are modeled separately: low-carbon outdoor cycling/walking still incurs roadway PM2.5 exposure if unmasked.`,
     ],
   };

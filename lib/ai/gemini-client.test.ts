@@ -32,9 +32,10 @@ describe('Centralized Gemini Client Guardrails', () => {
     vi.stubEnv('GEMINI_API_KEY', 'test-key-placeholder');
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({
-        candidates: [{ content: { parts: [{ text: 'Air quality today in Delhi is clean.' }] } }],
-      }),
+      json: () =>
+        Promise.resolve({
+          candidates: [{ content: { parts: [{ text: 'Air quality today in Delhi is clean.' }] } }],
+        }),
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -71,9 +72,10 @@ describe('Centralized Gemini Client Guardrails', () => {
       'fetch',
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({
-          candidates: [{ content: { parts: [{ text: '{not valid json' }] } }],
-        }),
+        json: () =>
+          Promise.resolve({
+            candidates: [{ content: { parts: [{ text: '{not valid json' }] } }],
+          }),
       })
     );
     const badJson = await callGroundedGeminiJson(

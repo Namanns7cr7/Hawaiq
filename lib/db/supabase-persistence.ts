@@ -6,37 +6,12 @@
  * in HawaIQ's isolated environment. Falls back seamlessly to an in-memory store
  * so local development, unit tests, and zero-secret previews work without failure.
  *
- * Schema SQL is exported in `HAWAIQ_SUPABASE_SCHEMA_SQL` and `database/schema.sql`.
+ * Schema: `database/schema.sql`.
  */
 
 import { getSupabaseConfig } from '@/lib/config/env';
 
-export const HAWAIQ_SUPABASE_SCHEMA_SQL = `-- HawaIQ Independent PostgreSQL Schema (Supabase)
-CREATE TABLE IF NOT EXISTS hawaiq_family_profiles (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  household_key TEXT NOT NULL UNIQUE,
-  default_city_id TEXT NOT NULL DEFAULT 'delhi',
-  members JSONB NOT NULL DEFAULT '["adult","child"]'::jsonb,
-  constraints JSONB NOT NULL DEFAULT '{}'::jsonb,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS hawaiq_aqi_cache (
-  city_id TEXT PRIMARY KEY,
-  payload JSONB NOT NULL,
-  provider TEXT NOT NULL,
-  fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS hawaiq_assistant_logs (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  city_id TEXT NOT NULL,
-  user_query TEXT NOT NULL,
-  tool_calls JSONB NOT NULL,
-  model_engine TEXT NOT NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-`;
+const SUPABASE_TIMEOUT_MS = 4000;
 
 interface StoredHouseholdProfile {
   householdKey: string;
@@ -77,18 +52,20 @@ export async function saveHouseholdProfile(profile: StoredHouseholdProfile): Pro
           constraints: profile.constraints,
           updated_at: profile.updatedAt,
         }),
+        signal: AbortSignal.timeout(SUPABASE_TIMEOUT_MS),
       });
       if (res.ok) {
         return { persistedTo: 'supabase-postgres', profile };
       }
     } catch {
-      // Fallback to in-memory persistence
+      // Network failure or timeout: fall back to in-memory persistence
     }
   }
 
   return { persistedTo: 'memory-store', profile };
 }
 
-export async function getHouseholdProfile(householdKey: string): Promise<StoredHouseholdProfile | null> {
+/** Reads come from the in-process store, which every successful or failed save also updates. */
+export function getHouseholdProfile(householdKey: string): StoredHouseholdProfile | null {
   return MEMORY_PROFILES.get(householdKey) ?? null;
 }

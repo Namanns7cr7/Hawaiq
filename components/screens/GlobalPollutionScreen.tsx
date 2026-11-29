@@ -30,9 +30,11 @@ import {
   getAqiBand,
   smogFromPm25,
   vitalityFromAqi,
+  whoPm10Multiple,
   whoPm25Multiple,
 } from '@/lib/aqi/epa';
 import type { PollutionLayer } from '@/lib/aqi/types';
+import { formatLatLon } from '@/lib/experience/geo';
 import { useHawaIQ } from '@/lib/hawaiq-context';
 
 const LAYER_OPTIONS: { id: PollutionLayer; label: string }[] = [
@@ -157,7 +159,7 @@ export function GlobalPollutionScreen() {
                 />
                 <span className="font-mono text-[11px] font-semibold text-slate-300">
                   {hourOffset === null
-                    ? `Live map · ${selectedCity.at.lat.toFixed(1)}°N, ${selectedCity.at.lon.toFixed(1)}°E`
+                    ? `Live map · ${formatLatLon(selectedCity.at)}`
                     : `Diurnal Forecast · ${String(hourOffset).padStart(2, '0')}:00 Local`}
                 </span>
               </div>
@@ -333,7 +335,7 @@ export function GlobalPollutionScreen() {
                 label="PM10"
                 value={`${displayPm10}`}
                 unit="µg/m³"
-                sub={`${(displayPm10 / 45).toFixed(1)}× WHO`}
+                sub={`${whoPm10Multiple(displayPm10).toFixed(1)}× WHO`}
                 highlight={displayPm10 > 154 ? '#fb923c' : '#60a5fa'}
               />
               <PollutantTile

@@ -345,6 +345,10 @@ export function whoPm25Multiple(pm25: number): number {
   return Number((Math.max(0, pm25) / WHO_24H_GUIDELINES.pm25).toFixed(1));
 }
 
+export function whoPm10Multiple(pm10: number): number {
+  return Number((Math.max(0, pm10) / WHO_24H_GUIDELINES.pm10).toFixed(1));
+}
+
 export interface DaylightWindowSummary {
   startHour: number;
   endHour: number;

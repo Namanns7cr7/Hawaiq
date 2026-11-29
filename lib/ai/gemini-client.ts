@@ -11,10 +11,15 @@
 
 import { getGeminiConfig } from '@/lib/config/env';
 import { sanitizeUserPrompt } from '@/lib/security/rate-limit';
+import { isNonEmptyString, isRecord } from '@/lib/validation/guards';
+
+export type GeminiFailureReason = 'unconfigured' | 'network' | 'timeout' | 'http' | 'invalid-output';
 
 export type GeminiCallOutcome<T> =
   | { ok: true; data: T; model: string }
-  | { ok: false; reason: 'unconfigured' | 'network' | 'timeout' | 'http' | 'invalid-output'; status?: number };
+  | { ok: false; reason: GeminiFailureReason; status?: number };
+
+const INVALID_OUTPUT = { ok: false, reason: 'invalid-output' } as const satisfies GeminiCallOutcome<never>;
 
 export interface GeminiRequestBase {
   systemInstruction?: string;
@@ -44,15 +49,7 @@ async function fetchMetadataAccessToken(timeoutMs = 1500): Promise<string | null
     );
     if (!res.ok) return null;
     const payload: unknown = await res.json();
-    if (
-      typeof payload === 'object' &&
-      payload !== null &&
-      'access_token' in payload &&
-      typeof (payload as { access_token: unknown }).access_token === 'string'
-    ) {
-      return (payload as { access_token: string }).access_token || null;
-    }
-    return null;
+    return isRecord(payload) && isNonEmptyString(payload.access_token) ? payload.access_token : null;
   } catch {
     return null;
   } finally {
@@ -92,22 +89,20 @@ export function wrapUntrustedUserQuery(rawPrompt: string): string {
   return `<user_query>\n${sanitized}\n</user_query>`;
 }
 
-function extractCandidateText(payload: unknown): string | null {
-  if (typeof payload !== 'object' || payload === null || !('candidates' in payload)) {
-    return null;
-  }
-  const candidates = (payload as { candidates?: unknown }).candidates;
-  if (!Array.isArray(candidates) || candidates.length === 0) return null;
-  const first = candidates[0];
-  if (typeof first !== 'object' || first === null || !('content' in first)) return null;
-  const content = (first as { content?: unknown }).content;
-  if (typeof content !== 'object' || content === null || !('parts' in content)) return null;
-  const parts = (content as { parts?: unknown }).parts;
-  if (!Array.isArray(parts) || parts.length === 0) return null;
-  const part0 = parts[0];
-  if (typeof part0 !== 'object' || part0 === null || !('text' in part0)) return null;
-  const text = (part0 as { text?: unknown }).text;
-  return typeof text === 'string' ? text : null;
+/** First element of `record[key]` if it is a non-empty array of objects. */
+function firstRecordIn(record: unknown, key: string): Record<string, unknown> | null {
+  if (!isRecord(record)) return null;
+  const list = record[key];
+  if (!Array.isArray(list)) return null;
+  const first: unknown = list[0];
+  return isRecord(first) ? first : null;
+}
+
+/** Extract `candidates[0].content.parts[0].text` from a generateContent response. */
+export function extractCandidateText(payload: unknown): string | null {
+  const candidate = firstRecordIn(payload, 'candidates');
+  const part = firstRecordIn(candidate?.content, 'parts');
+  return typeof part?.text === 'string' ? part.text : null;
 }
 
 async function invokeGeminiRaw(
@@ -155,7 +150,7 @@ async function invokeGeminiRaw(
     const json: unknown = await res.json();
     const text = extractCandidateText(json);
     if (!text) {
-      return { ok: false, reason: 'invalid-output' };
+      return INVALID_OUTPUT;
     }
 
     return { ok: true, data: text, model: target.model };
@@ -177,7 +172,7 @@ export async function callGroundedGeminiText(
   const outcome = await invokeGeminiRaw(req);
   if (!outcome.ok) return outcome;
   if (!isGrounded(outcome.data)) {
-    return { ok: false, reason: 'invalid-output' };
+    return INVALID_OUTPUT;
   }
   return outcome;
 }
@@ -194,10 +189,10 @@ export async function callGroundedGeminiJson<T>(
     const parsed: unknown = JSON.parse(outcome.data);
     const validated = parseAndValidate(parsed);
     if (!validated) {
-      return { ok: false, reason: 'invalid-output' };
+      return INVALID_OUTPUT;
     }
     return { ok: true, data: validated, model: outcome.model };
   } catch {
-    return { ok: false, reason: 'invalid-output' };
+    return INVALID_OUTPUT;
   }
 }

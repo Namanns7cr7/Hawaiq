@@ -3,14 +3,9 @@
 import { Users } from 'lucide-react';
 import { GlassCard } from '@/components/ui/GlassCard';
 import type { CityPollutionSnapshot } from '@/lib/aqi/types';
-import {
-  FAMILY_PROFILES,
-  MASK_EFFICIENCY,
-  type CommuteModeId,
-  type FamilyMemberRole,
-  type MaskGrade,
-} from '@/lib/exposure/digital-twin';
-import type { BudgetBandInr, HouseholdConfig } from '@/lib/hawaiq-context';
+import { FAMILY_PROFILES, MASK_EFFICIENCY, type FamilyMemberRole } from '@/lib/exposure/digital-twin';
+import type { HouseholdConfig } from '@/lib/hawaiq-context';
+import { isBudgetBandInr, isCommuteModeId, isMaskGrade } from '@/lib/validation/schemas';
 
 const ALL_ROLES: FamilyMemberRole[] = [
   'toddler',
@@ -134,7 +129,8 @@ export function HouseholdConstraintsCard({
               data-testid="planner-budget-select"
               value={household.monthlyBudgetInr}
               onChange={(e) => {
-                const b = e.target.value as BudgetBandInr;
+                const b = e.target.value;
+                if (!isBudgetBandInr(b)) return;
                 onInvalidateAiOverride();
                 onUpdateHousehold({
                   monthlyBudgetInr: b,
@@ -228,10 +224,10 @@ export function HouseholdConstraintsCard({
               id="planner-commute-mode"
               value={household.commuteMode}
               onChange={(e) => {
+                const mode = e.target.value;
+                if (!isCommuteModeId(mode)) return;
                 onInvalidateAiOverride();
-                onUpdateHousehold({
-                  commuteMode: e.target.value as CommuteModeId,
-                });
+                onUpdateHousehold({ commuteMode: mode });
               }}
               className="w-full rounded-xl border border-border bg-[#0b131b] px-3 py-2 text-xs font-semibold text-slate-100"
             >
@@ -249,8 +245,10 @@ export function HouseholdConstraintsCard({
               id="planner-mask"
               value={household.availableMask}
               onChange={(e) => {
+                const mask = e.target.value;
+                if (!isMaskGrade(mask)) return;
                 onInvalidateAiOverride();
-                onUpdateHousehold({ availableMask: e.target.value as MaskGrade });
+                onUpdateHousehold({ availableMask: mask });
               }}
               className="w-full rounded-xl border border-border bg-[#0b131b] px-3 py-2 text-xs font-semibold text-slate-100"
             >

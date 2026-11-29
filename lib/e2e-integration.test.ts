@@ -118,7 +118,7 @@ describe('HawaIQ Full-Stack End-to-End Integration Verification (All 5 Screens)'
       updatedAt: new Date().toISOString(),
     });
     expect(saved.profile.defaultCityId).toBe('mumbai');
-    const loaded = await getHouseholdProfile('test-family');
+    const loaded = getHouseholdProfile('test-family');
     expect(loaded?.members).toEqual(['adult', 'child', 'senior']);
   });
 });

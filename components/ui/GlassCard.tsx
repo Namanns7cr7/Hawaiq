@@ -1,7 +1,7 @@
 'use client';
 
-import { ReactNode } from 'react';
-import { motion, HTMLMotionProps } from 'framer-motion';
+import type { ReactNode } from 'react';
+import { motion, type HTMLMotionProps } from 'framer-motion';
 
 export interface GlassCardProps extends Omit<HTMLMotionProps<'div'>, 'children'> {
   children: ReactNode;

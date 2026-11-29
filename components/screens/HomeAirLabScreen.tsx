@@ -26,7 +26,9 @@ import {
   type CookingSource,
   type EnvelopeSealing,
 } from '@/lib/home-lab/indoor-air-lab';
+import { whoPm25Multiple } from '@/lib/aqi/epa';
 import { useHawaIQ } from '@/lib/hawaiq-context';
+import { isCookingSource, isEnvelopeSealing } from '@/lib/validation/schemas';
 
 const BUDGET_TIERS: { id: BudgetTier; label: string; badge: string }[] = [
   { id: 'zero-cost', label: 'Free habits only', badge: '$0 / ₹0' },
@@ -184,7 +186,7 @@ export function HomeAirLabScreen() {
               <span className="text-lime">Meets ≤ 15 µg/m³</span>
             ) : (
               <span className="text-amber">
-                {(result.projectedIndoorPm25 / 15).toFixed(1)}× WHO 15 µg/m³
+                {whoPm25Multiple(result.projectedIndoorPm25).toFixed(1)}× WHO 15 µg/m³
               </span>
             )}
           </div>
@@ -285,7 +287,10 @@ export function HomeAirLabScreen() {
                 <select
                   id="lab-sealing"
                   value={sealing}
-                  onChange={(e) => setSealing(e.target.value as EnvelopeSealing)}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    if (isEnvelopeSealing(value)) setSealing(value);
+                  }}
                   className="w-full rounded-xl border border-border bg-[#0b131b] px-3 py-2 text-xs font-semibold text-slate-100"
                 >
                   <option value="leaky">Leaky / Unsealed Windows (1.35 ACH)</option>
@@ -302,7 +307,10 @@ export function HomeAirLabScreen() {
                 <select
                   id="lab-cooking"
                   value={cookingSource}
-                  onChange={(e) => setCookingSource(e.target.value as CookingSource)}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    if (isCookingSource(value)) setCookingSource(value);
+                  }}
                   className="w-full rounded-xl border border-border bg-[#0b131b] px-3 py-2 text-xs font-semibold text-slate-100"
                 >
                   <option value="none">No cooking / Bedroom (0 µg/h)</option>

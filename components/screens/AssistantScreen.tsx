@@ -25,6 +25,8 @@ import { GlassCard } from '@/components/ui/GlassCard';
 import type { AssistantResponse, AssistantToolCallTrace } from '@/lib/ai/hawaiq-assistant';
 import { FAMILY_PROFILES, type FamilyMemberRole } from '@/lib/exposure/digital-twin';
 import { useHawaIQ } from '@/lib/hawaiq-context';
+import { parseAssistantResponse } from '@/lib/validation/api-responses';
+import { isFamilyMemberRole } from '@/lib/validation/schemas';
 
 interface ChatTurn {
   id: string;
@@ -177,8 +179,8 @@ export function AssistantScreen() {
           budgetInr: household.monthlyBudgetInr,
         }),
       });
-      const data: AssistantResponse = await res.json();
-      if (res.ok && data.reply) {
+      const data = res.ok ? parseAssistantResponse(await res.json()) : null;
+      if (data) {
         const assistantTurn: ChatTurn = {
           id: `assistant-${Date.now()}`,
           role: 'assistant',
@@ -264,7 +266,10 @@ export function AssistantScreen() {
           <select
             id="assistant-profile"
             value={activeProfile}
-            onChange={(e) => setActiveProfile(e.target.value as FamilyMemberRole)}
+            onChange={(e) => {
+              const role = e.target.value;
+              if (isFamilyMemberRole(role)) setActiveProfile(role);
+            }}
             className="w-full max-w-full rounded-xl border border-border bg-[#0b131b] px-3 py-2 text-xs font-semibold text-slate-100 sm:w-auto"
           >
             {Object.entries(FAMILY_PROFILES).map(([k, v]) => (
