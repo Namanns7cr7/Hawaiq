@@ -46,38 +46,37 @@
 }
 
 .dark {
-  /* Living World: dark Earth and forest. The app chrome sits in the same
-     night the planet does, so landing → app reads as one place. */
-  --bg: #050c0a;
-  --surface: rgba(214, 255, 236, 0.035);
-  --surface2: rgba(214, 255, 236, 0.06);
-  --card: rgba(9, 22, 17, 0.78);
-  --text: #eef6f1;
-  --muted: #93a89d;
-  --border: rgba(190, 255, 225, 0.09);
-  --lime: #34d399;
-  --lime-deep: #6ee7b7;
-  --lime-soft: rgba(52, 211, 153, 0.12);
-  --blue: #818cf8;
-  --blue-soft: rgba(129, 140, 248, 0.12);
+  /* Atmospheric Navy-Slate: calm, restrained dark surface tuned for data legibility. */
+  --bg: #070d12;
+  --surface: rgba(255, 255, 255, 0.028);
+  --surface2: rgba(255, 255, 255, 0.052);
+  --card: rgba(13, 21, 29, 0.82);
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --border: rgba(255, 255, 255, 0.085);
+  --lime: #2dd4bf;
+  --lime-deep: #5eead4;
+  --lime-soft: rgba(45, 212, 191, 0.12);
+  --blue: #60a5fa;
+  --blue-soft: rgba(96, 165, 250, 0.12);
   --danger: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.12);
-  --ink: linear-gradient(158deg, #0f2a20, #06140f 78%);
-  --ink-text: #eef6f1;
-  --ink-muted: #93a89d;
+  --ink: linear-gradient(158deg, #0f1b24, #070d12 78%);
+  --ink-text: #f1f5f9;
+  --ink-muted: #94a3b8;
   --ink-border: rgba(255, 255, 255, 0.08);
-  --shadow: rgba(0, 0, 0, 0.5);
-  --shadow-strong: rgba(0, 0, 0, 0.6);
-  --glow: rgba(52, 211, 153, 0.25);
-  --glow-a: rgba(52, 211, 153, 0.13);
-  --glow-b: rgba(47, 127, 159, 0.12);
-  --navbg: rgba(5, 12, 10, 0.86);
+  --shadow: rgba(0, 0, 0, 0.45);
+  --shadow-strong: rgba(0, 0, 0, 0.65);
+  --glow: rgba(45, 212, 191, 0.16);
+  --glow-a: rgba(45, 212, 191, 0.07);
+  --glow-b: rgba(56, 189, 248, 0.06);
+  --navbg: rgba(7, 13, 18, 0.88);
   --accent-violet: #a78bfa;
-  --accent-amber: #fbbf24;
+  --accent-amber: #f59e0b;
   --accent-teal: #2dd4bf;
-  --accent-rose: #fb7185;
-  --gradient-start: #34d399;
-  --gradient-end: #818cf8;
+  --accent-rose: #ef4444;
+  --gradient-start: #2dd4bf;
+  --gradient-end: #60a5fa;
 }
 
 * { box-sizing: border-box; }

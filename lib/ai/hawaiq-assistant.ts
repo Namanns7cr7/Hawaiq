@@ -1,16 +1,14 @@
 /**
- * HawaIQ Conversational Assistant with Server-Side Tool Calling & Strict Grounding Guardrails
+ * HawaIQ Conversational Assistant with Server-Side Tool Calling & Strict Grounding
  *
- * Capabilities:
- *  - Executes real server-side tools against live/calibrated city AQI data,
- *    the deterministic Exposure Digital Twin dosimetry engine, the Home Air Lab
- *    mass-balance calculator, and the Family Routine Planner.
- *  - Connects to Gemini (Vertex AI / Gemini REST function-calling) when
- *    GEMINI_API_KEY is configured, and enforces a post-generation numerical
- *    verifier so the assistant can NEVER invent AQI readings, medical claims,
- *    or ungrounded exposure reduction percentages.
- *  - Provides a deterministic tool-executing agent loop when running offline or
- *    without external LLM keys, ensuring 100% reliability in all environments.
+ * Answers natural everyday questions clearly and honestly using server-side tools:
+ *  - get_live_city_air_quality
+ *  - simulate_exposure_digital_twin
+ *  - calculate_home_air_lab
+ *  - build_family_routine_plan
+ *
+ * Enforces anti-hallucination guardrails: never invents AQI values, medical claims,
+ * or ungrounded percentages.
  */
 
 import { GLOBAL_CITY_SEEDS } from '@/lib/aqi/cities';
@@ -57,7 +55,6 @@ export interface AssistantResponse {
   };
 }
 
-/** Detect if the user message mentions a specific city from our 28-city global registry. */
 export function detectCityFromPrompt(message: string, fallbackCityId = 'delhi'): string {
   const lower = message.toLowerCase();
   for (const seed of GLOBAL_CITY_SEEDS) {
@@ -75,18 +72,25 @@ export function detectCityFromPrompt(message: string, fallbackCityId = 'delhi'):
   return fallbackCityId;
 }
 
-/** Detect family profile mentioned in prompt. */
 function detectProfileFromPrompt(message: string): FamilyMemberRole {
   const lower = message.toLowerCase();
   if (lower.includes('toddler') || lower.includes('baby') || lower.includes('infant')) return 'toddler';
-  if (lower.includes('child') || lower.includes('kid') || lower.includes('school')) return 'child';
+  if (
+    lower.includes('child') ||
+    lower.includes('kid') ||
+    lower.includes('school') ||
+    lower.includes('daughter') ||
+    lower.includes('son') ||
+    lower.includes('practice')
+  ) {
+    return 'child';
+  }
   if (lower.includes('senior') || lower.includes('elder') || lower.includes('grandparent') || lower.includes('parent')) return 'senior';
   if (lower.includes('asthma') || lower.includes('wheez') || lower.includes('inhaler')) return 'asthmatic';
   if (lower.includes('pregnan') || lower.includes('expectant')) return 'pregnant';
   return 'adult';
 }
 
-/** Detect medical diagnosis / prescription request that must be safely bounded. */
 function isMedicalDiagnosisRequest(message: string): boolean {
   const lower = message.toLowerCase();
   return (
@@ -99,14 +103,11 @@ function isMedicalDiagnosisRequest(message: string): boolean {
   );
 }
 
-/**
- * Execute server-side grounding tools based on the user's question and context,
- * returning both the tool traces and a verified, strictly grounded answer.
- */
 export async function runHawaIQAssistant(params: {
   message: string;
   cityId?: string;
   profile?: FamilyMemberRole;
+  budgetInr?: string;
   allowNetwork?: boolean;
 }): Promise<AssistantResponse> {
   const rawMessage = params.message.trim().slice(0, 1200);
@@ -118,31 +119,54 @@ export async function runHawaIQAssistant(params: {
   const band = getAqiBand(city.aqi);
   const whoMult = whoPm25Multiple(city.pm25);
 
+  const lower = rawMessage.toLowerCase();
+  const isStudentBudget =
+    params.budgetInr === '500' ||
+    lower.includes('500') ||
+    lower.includes('student') ||
+    lower.includes('cannot afford') ||
+    lower.includes("can't afford") ||
+    lower.includes('no purifier') ||
+    lower.includes('without a purifier');
+
+  const isRunningQuery =
+    lower.includes('running') || lower.includes('jog') || lower.includes('run ');
+  const isSportsPracticeQuery =
+    lower.includes('daughter') || lower.includes('son') || lower.includes('practice') || lower.includes('sports');
+  const isDifferenceQuery =
+    lower.includes('difference between aqi and pm2.5') ||
+    (lower.includes('aqi') && lower.includes('pm2.5') && (lower.includes('difference') || lower.includes('what is')));
+  const isUnavailableDataQuery =
+    lower.includes('unavailable') || lower.includes('missing data') || lower.includes('offline');
+
   const toolCalls: AssistantToolCallTrace[] = [];
   const citations: string[] = [
     `${city.source.label} (${city.name}: AQI ${city.aqi}, PM2.5 ${city.pm25} µg/m³, PM10 ${city.pm10} µg/m³)`,
     'WHO 2021 Global Air Quality Guidelines (24-h PM2.5 = 15 µg/m³, PM10 = 45 µg/m³)',
   ];
 
-  // Tool 1: Always ground in the live city air quality snapshot
+  // Tool 1: Live City Air Quality + Routine Plan
   const plan = buildDeterministicFamilyRoutinePlan(city, {
     cityId: city.id,
     members: [resolvedProfile],
     constraints: {
       schoolRun: resolvedProfile === 'child',
       officeCommute: resolvedProfile === 'adult',
-      commuteMode: 'transit-ac',
+      commuteMode: isStudentBudget ? 'transit-open' : 'transit-ac',
       outdoorExerciseMinutes: 45,
-      hasHepaPurifier: true,
+      hasHepaPurifier: !isStudentBudget,
       availableMask: 'kn95-kf94',
-      naturalVentilationPreferred: false,
+      naturalVentilationPreferred: isStudentBudget,
+      monthlyBudgetInr: isStudentBudget ? '500' : '15000',
+      morningRunHour: 7,
+      commuteHour: 9,
     },
   });
 
   toolCalls.push({
     toolName: 'get_live_city_air_quality',
     args: { cityId: city.id },
-    resultSummary: `${city.name} (${city.country}): US EPA AQI ${city.aqi} (${band.label}), PM2.5 ${city.pm25} µg/m³ (${whoMult}× WHO 24-h guideline), PM10 ${city.pm10} µg/m³, NO2 ${city.no2} µg/m³, O3 ${city.o3} µg/m³. Safest window: ${plan.safestDaylightWindow.startLabel}–${plan.safestDaylightWindow.endLabel} (PM2.5 ${plan.safestDaylightWindow.meanPm25} µg/m³).`,
+    resultSummary: `${city.name} (${city.country}): US EPA AQI ${city.aqi} (${band.label}), PM2.5 ${city.pm25} µg/m³ (${whoMult}× WHO 24-h guideline), PM10 ${city.pm10} µg/m³, NO2 ${city.no2} µg/m³, O3 ${city.o3} µg/m³. Cleanest window: ${plan.safestDaylightWindow.startLabel}–${plan.safestDaylightWindow.endLabel} (PM2.5 ${plan.safestDaylightWindow.meanPm25} µg/m³).`,
     rawData: {
       cityId: city.id,
       name: city.name,
@@ -158,9 +182,7 @@ export async function runHawaIQAssistant(params: {
     },
   });
 
-  const lower = rawMessage.toLowerCase();
-
-  // Tool 2: If query asks about exposure, mask, commute, reduction, before/after, or digital twin
+  // Tool 2: Exposure Digital Twin
   let twinResult = null;
   if (
     lower.includes('exposure') ||
@@ -173,7 +195,9 @@ export async function runHawaIQAssistant(params: {
     lower.includes('twin') ||
     lower.includes('walk') ||
     lower.includes('exercise') ||
-    lower.includes('run')
+    isRunningQuery ||
+    isSportsPracticeQuery ||
+    isStudentBudget
   ) {
     const mask: MaskGrade = lower.includes('n95')
       ? 'n95-fit'
@@ -186,6 +210,7 @@ export async function runHawaIQAssistant(params: {
       baseline: {
         outdoorExerciseHour: 7,
         outdoorExerciseDurationHours: 1,
+        exerciseMode: 'outdoor',
         commuteHoursPerDay: 2,
         commuteMode: 'transit-open',
         commuteMask: 'none',
@@ -195,18 +220,19 @@ export async function runHawaIQAssistant(params: {
       intervention: {
         outdoorExerciseHour: Number(plan.safestDaylightWindow.startLabel.slice(0, 2)) || 14,
         outdoorExerciseDurationHours: 1,
+        exerciseMode: city.aqi > 150 ? 'indoor' : 'outdoor',
         commuteHoursPerDay: 2,
-        commuteMode: 'transit-ac',
+        commuteMode: isStudentBudget ? 'transit-open' : 'transit-ac',
         commuteMask: mask,
         homeVentilation: 'home-closed-windows',
-        homeHepaActive: true,
+        homeHepaActive: !isStudentBudget,
       },
     });
 
     toolCalls.push({
       toolName: 'simulate_exposure_digital_twin',
       args: { cityId: city.id, profile: resolvedProfile, mask },
-      resultSummary: `For ${FAMILY_PROFILES[resolvedProfile].label}: Baseline inhaled PM2.5 = ${twinResult.baselineTotalPm25Ug} µg/day vs Intervention = ${twinResult.interventionTotalPm25Ug} µg/day (Avoided ${twinResult.avoidedPm25Ug} µg/day, deterministic reduction = ${twinResult.reductionPct}%).`,
+      resultSummary: `For ${FAMILY_PROFILES[resolvedProfile].label}: Baseline inhaled PM2.5 = ${twinResult.baselineTotalPm25Ug} µg/day vs Adjusted Routine = ${twinResult.interventionTotalPm25Ug} µg/day (Estimated reduction: ${twinResult.reductionPct}%, ${twinResult.avoidedPm25Ug} µg/day avoided).`,
       rawData: {
         profile: twinResult.profile.label,
         baselineTotalPm25Ug: twinResult.baselineTotalPm25Ug,
@@ -215,10 +241,10 @@ export async function runHawaIQAssistant(params: {
         reductionPct: twinResult.reductionPct,
       },
     });
-    citations.push('US EPA Exposure Factors Handbook Ch. 6 (Minute Ventilation Dosimetry) & Chen & Zhao (2011)');
+    citations.push('US EPA Exposure Factors Handbook Ch. 6 & Chen & Zhao (2011)');
   }
 
-  // Tool 3: If query asks about indoor air, purifier, CADR, HEPA, room, DIY, Corsi-Rosenthal, or budget
+  // Tool 3: Home Air Lab
   let labResult = null;
   if (
     lower.includes('purifier') ||
@@ -230,15 +256,17 @@ export async function runHawaIQAssistant(params: {
     lower.includes('budget') ||
     lower.includes('diy') ||
     lower.includes('window') ||
-    lower.includes('ventilat')
+    lower.includes('ventilat') ||
+    isStudentBudget
   ) {
     const areaMatch = rawMessage.match(/(\d{1,3})\s*(?:m2|m²|sq\s*m)/i);
-    const roomAreaM2 = areaMatch ? Math.max(8, Math.min(120, Number(areaMatch[1]))) : 22;
-    const budgetTier: BudgetTier = lower.includes('diy') || lower.includes('corsi') || lower.includes('low')
-      ? 'budget-diy'
-      : lower.includes('free') || lower.includes('zero')
+    const roomAreaM2 = areaMatch ? Math.max(8, Math.min(120, Number(areaMatch[1]))) : 20;
+    const budgetTier: BudgetTier =
+      lower.includes('cannot afford') || lower.includes("can't afford") || lower.includes('free') || lower.includes('zero')
         ? 'zero-cost'
-        : 'mid-hepa';
+        : lower.includes('diy') || lower.includes('corsi') || lower.includes('low') || isStudentBudget
+          ? 'budget-diy'
+          : 'mid-hepa';
 
     labResult = calculateHomeAirLab({
       outdoorPm25: city.pm25,
@@ -253,7 +281,7 @@ export async function runHawaIQAssistant(params: {
     toolCalls.push({
       toolName: 'calculate_home_air_lab',
       args: { outdoorPm25: city.pm25, roomAreaM2, budgetTier, targetAch: 5 },
-      resultSummary: `Room ${roomAreaM2} m² (${labResult.roomVolumeM3} m³) at 5 ACH requires ${labResult.requiredCadrM3H} m³/h (${labResult.requiredCadrCfm} CFM) CADR. Steady-state indoor PM2.5 drops from ${labResult.unmitigatedIndoorPm25} µg/m³ to ${labResult.projectedIndoorPm25} µg/m³ (estimated ${labResult.netReductionPct}% reduction).`,
+      resultSummary: `Room ${roomAreaM2} m² (${labResult.roomVolumeM3} m³) at 5 ACH needs ${labResult.requiredCadrM3H} m³/h (${labResult.requiredCadrCfm} CFM) CADR. Estimated indoor PM2.5 drops from ${labResult.unmitigatedIndoorPm25} µg/m³ to ${labResult.projectedIndoorPm25} µg/m³ (${labResult.netReductionPct}% estimate).`,
       rawData: {
         roomVolumeM3: labResult.roomVolumeM3,
         requiredCadrM3H: labResult.requiredCadrM3H,
@@ -262,10 +290,10 @@ export async function runHawaIQAssistant(params: {
         netReductionPct: labResult.netReductionPct,
       },
     });
-    citations.push('Nazaroff (2004) Indoor Particulate Mass-Balance & ASHRAE 62.2 / AHAM AC-1 CADR Standard');
+    citations.push('Nazaroff (2004) Indoor Particulate Mass-Balance & ASHRAE 62.2 / AHAM AC-1');
   }
 
-  // Tool 4: If query asks for a schedule, routine, plan, kids, senior, morning walk, or time of day
+  // Tool 4: Daily Routine Plan
   if (
     lower.includes('plan') ||
     lower.includes('routine') ||
@@ -277,12 +305,14 @@ export async function runHawaIQAssistant(params: {
     lower.includes('child') ||
     lower.includes('senior') ||
     lower.includes('parent') ||
+    isRunningQuery ||
+    isSportsPracticeQuery ||
     toolCalls.length === 1
   ) {
     toolCalls.push({
       toolName: 'build_family_routine_plan',
       args: { cityId: city.id, profile: resolvedProfile },
-      resultSummary: `Optimal outdoor window: ${plan.safestDaylightWindow.startLabel}–${plan.safestDaylightWindow.endLabel} (AQI ${plan.safestDaylightWindow.meanAqi}, PM2.5 ${plan.safestDaylightWindow.meanPm25} µg/m³). Peak inversion hazard: ${plan.peakHazardWindow.startLabel}–${plan.peakHazardWindow.endLabel} (PM2.5 ${plan.peakHazardWindow.peakPm25} µg/m³).`,
+      resultSummary: `Cleanest window: ${plan.safestDaylightWindow.startLabel}–${plan.safestDaylightWindow.endLabel} (AQI ${plan.safestDaylightWindow.meanAqi}, PM2.5 ${plan.safestDaylightWindow.meanPm25} µg/m³). Peak hour to avoid: ${plan.peakHazardWindow.startLabel}–${plan.peakHazardWindow.endLabel} (PM2.5 ${plan.peakHazardWindow.peakPm25} µg/m³).`,
       rawData: {
         safestWindow: plan.safestDaylightWindow,
         peakHazardWindow: plan.peakHazardWindow,
@@ -292,65 +322,114 @@ export async function runHawaIQAssistant(params: {
   }
 
   const medicalGuardTriggered = isMedicalDiagnosisRequest(rawMessage);
-
-  // Build deterministic grounded response from executed tools
   const sections: string[] = [];
 
   if (medicalGuardTriggered) {
     sections.push(
-      `**Clinical Guardrail Notice:** HawaIQ is an environmental exposure intelligence tool and cannot prescribe medication dosages, steroids, or medical diagnoses. Please consult a pulmonologist or physician for clinical treatment plans.`
+      `### Clinical Guardrail Notice\n` +
+        `HawaIQ cannot prescribe medication dosages, steroids, or medical diagnoses. Please speak with a licensed doctor or pulmonologist for clinical treatment decisions.`
     );
   }
 
-  sections.push(
-    `### Grounded Telemetry — ${city.name}, ${city.country}\n` +
-      `- **US EPA AQI:** **${city.aqi}** (${band.label}) · Dominant Pollutant: **${city.dominantPollutant}**\n` +
-      `- **Particulate Concentrations:** **PM2.5 = ${city.pm25} µg/m³** (**${whoMult}×** WHO 24-h guideline of 15 µg/m³) · **PM10 = ${city.pm10} µg/m³** · **NO₂ = ${city.no2} µg/m³** · **O₃ = ${city.o3} µg/m³**\n` +
-      `- **Best Daylight Outdoor Window:** **${plan.safestDaylightWindow.startLabel} – ${plan.safestDaylightWindow.endLabel}** (Mean PM2.5 drops to **${plan.safestDaylightWindow.meanPm25} µg/m³**, AQI **${plan.safestDaylightWindow.meanAqi}** as convective mixing lifts the boundary layer to ~${plan.safestDaylightWindow.boundaryLayerMeters}m)\n` +
-      `- **Peak Inversion Window to Avoid:** **${plan.peakHazardWindow.startLabel} – ${plan.peakHazardWindow.endLabel}** (PM2.5 peaks at **${plan.peakHazardWindow.peakPm25} µg/m³**, AQI **${plan.peakHazardWindow.peakAqi}**)`
-  );
+  if (isDifferenceQuery) {
+    sections.push(
+      `### AQI vs. PM2.5 Explained\n` +
+        `- **PM2.5 (${city.pm25} µg/m³ in ${city.name})** is the physical weight of fine particles 2.5 micrometers or smaller floating in one cubic meter of air. Because they are microscopic, they reach deep into the lungs.\n` +
+        `- **AQI (${city.aqi} — ${band.label})** is a 0–500 health index score calculated from multiple pollutants (PM2.5, PM10, NO2, and O3). Today in ${city.name}, ${city.dominantPollutant} is the main driver of the AQI score.\n` +
+        `- **Quick rule:** Watch **PM2.5** against the WHO 24-hour guideline (15 µg/m³; ${city.name} is currently ${whoMult}× that level), and use **AQI** as a simple color-coded daily risk scale.`
+    );
+  } else if (isUnavailableDataQuery) {
+    sections.push(
+      `### How HawaIQ Handles Unavailable Live Data\n` +
+        `- If an external air quality API goes offline or times out, HawaIQ **never invents live sensor numbers**.\n` +
+        `- The header status badge immediately switches to **Offline · Reference baseline** with an alert banner and a manual retry button.\n` +
+        `- Planning tools transparently use the last cached reading or calibrated regional diurnal curves (anchored to WHO & Copernicus CAMS baselines) and clearly label those outputs as reference estimates rather than live readings.\n` +
+        `- Right now for **${city.name}**, data source is **${city.source.label}** (AQI **${city.aqi}**, PM2.5 **${city.pm25} µg/m³**).`
+    );
+  } else if (isRunningQuery) {
+    const canRunOutdoors = city.aqi <= 100;
+    sections.push(
+      `### Running Today in ${city.name} (AQI ${city.aqi} · ${band.label})\n` +
+        `- **Recommendation:** ${
+          canRunOutdoors
+            ? `Outdoor running is reasonable today, ideally during **${plan.safestDaylightWindow.startLabel}–${plan.safestDaylightWindow.endLabel}** when PM2.5 averages **${plan.safestDaylightWindow.meanPm25} µg/m³**.`
+            : city.aqi <= 150
+              ? `Keep outdoor runs brief and low-intensity, or move your run to the cleaner **${plan.safestDaylightWindow.startLabel}–${plan.safestDaylightWindow.endLabel}** window (**${plan.safestDaylightWindow.meanPm25} µg/m³**) away from busy roads.`
+              : `**Skip outdoor running today.** At AQI **${city.aqi}** (PM2.5 **${city.pm25} µg/m³**, **${whoMult}×** WHO 24-hour guideline), heavy breathing pulls deep particulate loads into the lungs. Switch to an indoor workout and avoid the **${plan.peakHazardWindow.startLabel}–${plan.peakHazardWindow.endLabel}** peak (**${plan.peakHazardWindow.peakPm25} µg/m³**).`
+        }`
+    );
+  } else if (isSportsPracticeQuery) {
+    sections.push(
+      `### Guidance for Your Daughter's Sports Practice in ${city.name}\n` +
+        `- **Current conditions:** AQI **${city.aqi}** (${band.label}), PM2.5 **${city.pm25} µg/m³**, PM10 **${city.pm10} µg/m³**.\n` +
+        `- **Why children need extra care:** School-age children breathe faster per kg of body weight during vigorous sport (~2.25 m³/h vs 0.45 m³/h at rest).\n` +
+        `- **Practical call:** ${
+          city.aqi > 150
+            ? `Ask coaches to move practice indoors today. Even the cleanest daylight window (**${plan.safestDaylightWindow.startLabel}–${plan.safestDaylightWindow.endLabel}**) stays elevated at **${plan.safestDaylightWindow.meanPm25} µg/m³**.`
+            : city.aqi > 100
+              ? `Aim for practice between **${plan.safestDaylightWindow.startLabel}–${plan.safestDaylightWindow.endLabel}** (**${plan.safestDaylightWindow.meanPm25} µg/m³**), add extra water breaks, and shorten intense sprints if any child feels throat irritation.`
+              : `Outdoor practice is fine today; **${plan.safestDaylightWindow.startLabel}–${plan.safestDaylightWindow.endLabel}** offers the cleanest air (**${plan.safestDaylightWindow.meanPm25} µg/m³**).`
+        }`
+    );
+  } else if (lower.includes('cannot afford') || lower.includes("can't afford") || lower.includes('no purifier') || isStudentBudget) {
+    sections.push(
+      `### Practical Low-Cost Protection in ${city.name} (Under ₹500 / Zero Purifier)\n` +
+        `- **Current air:** AQI **${city.aqi}** (${band.label}), PM2.5 **${city.pm25} µg/m³** (${whoMult}× WHO guideline).\n` +
+        `- **Free behavioral steps that matter most:**\n` +
+        `  - Skip early 06:00–08:00 outdoor workouts when cool ground air traps pollution; exercise indoors or shift outdoor errands to **${plan.safestDaylightWindow.startLabel}–${plan.safestDaylightWindow.endLabel}** (**${plan.safestDaylightWindow.meanPm25} µg/m³**).\n` +
+        `  - Keep street-facing windows closed during the **${plan.peakHazardWindow.startLabel}–${plan.peakHazardWindow.endLabel}** peak (**${plan.peakHazardWindow.peakPm25} µg/m³**), seal large under-door gaps with a rolled towel, and wet-mop floors rather than dry sweeping.\n` +
+        `- **Best ₹150–₹300 spend:** A well-fitted **KN95 or headband N95 mask** worn on your daily commute cuts inhaled PM2.5 significantly without needing an indoor purifier.`
+    );
+  } else {
+    sections.push(
+      `### Current Air in ${city.name}, ${city.country}\n` +
+        `- **US EPA AQI:** **${city.aqi}** (${band.label}) · Main pollutant: **${city.dominantPollutant}**\n` +
+        `- **Particulates:** **PM2.5 ${city.pm25} µg/m³** (${whoMult}× WHO 24-hour guideline of 15 µg/m³) · **PM10 ${city.pm10} µg/m³**\n` +
+        `- **Cleanest daylight window:** **${plan.safestDaylightWindow.startLabel}–${plan.safestDaylightWindow.endLabel}** (PM2.5 **${plan.safestDaylightWindow.meanPm25} µg/m³**, AQI **${plan.safestDaylightWindow.meanAqi}**)\n` +
+        `- **Peak hour to avoid:** **${plan.peakHazardWindow.startLabel}–${plan.peakHazardWindow.endLabel}** (PM2.5 **${plan.peakHazardWindow.peakPm25} µg/m³**)`
+    );
+  }
 
   const directive = plan.memberDirectives[0];
-  if (directive) {
+  if (directive && !isDifferenceQuery && !isUnavailableDataQuery) {
     sections.push(
-      `### Guidance for ${directive.label} (${directive.ageRange})\n` +
-        `- **Action Plan:** ${directive.keyDirective}\n` +
-        `- **Recommended Outdoor Limit:** Up to **${directive.maxRecommendedOutdoorMinutes} mins** during ${directive.bestOutdoorWindow} · **Respiratory Protection:** ${directive.recommendedMask}`
+      `### Plan for ${directive.label}\n` +
+        `- ${directive.keyDirective}\n` +
+        `- **Outdoor time guidance:** Up to **${directive.maxRecommendedOutdoorMinutes} mins** during **${directive.bestOutdoorWindow}** · **Mask:** ${directive.recommendedMask}`
     );
   }
 
-  if (twinResult) {
+  if (twinResult && !isDifferenceQuery && !isUnavailableDataQuery) {
     sections.push(
-      `### Exposure Digital Twin (Deterministic Dosimetry)\n` +
-        `- **Baseline Routine Inhaled PM2.5:** **${twinResult.baselineTotalPm25Ug} µg/day** (${twinResult.whoDoseMultipleBefore}× WHO reference daily dose)\n` +
-        `- **HawaIQ Protected Routine Inhaled PM2.5:** **${twinResult.interventionTotalPm25Ug} µg/day** (${twinResult.whoDoseMultipleAfter}× WHO reference daily dose)\n` +
-        `- **Calculated Dose Saved:** **${twinResult.avoidedPm25Ug} µg/day** (**${twinResult.reductionPct}%** deterministic reduction using US EPA Ch. 6 ventilation rates and Chen & Zhao infiltration factors)`
+      `### Estimated Daily Exposure (Digital Twin)\n` +
+        `- **Unmitigated routine:** **${twinResult.baselineTotalPm25Ug} µg/day** inhaled PM2.5 (${twinResult.whoDoseMultipleBefore}× WHO daily reference)\n` +
+        `- **Adjusted routine:** **${twinResult.interventionTotalPm25Ug} µg/day** inhaled PM2.5 (${twinResult.whoDoseMultipleAfter}× WHO daily reference)\n` +
+        `- **Estimated reduction:** **${twinResult.reductionPct}%** (**${twinResult.avoidedPm25Ug} µg/day** avoided using US EPA breathing rates & Chen-Zhao infiltration assumptions)`
     );
   }
 
-  if (labResult) {
+  if (labResult && !isDifferenceQuery && !isUnavailableDataQuery) {
     sections.push(
-      `### Home Air Lab Engineering Estimate (${labResult.roomVolumeM3} m³ Room)\n` +
-        `- **Required Clean Air Delivery Rate (5 ACH):** **${labResult.requiredCadrM3H} m³/h** (**${labResult.requiredCadrCfm} CFM**)\n` +
-        `- **Steady-State Indoor PM2.5:** Drops from **${labResult.unmitigatedIndoorPm25} µg/m³** (unmitigated) to **${labResult.projectedIndoorPm25} µg/m³** (**${labResult.netReductionPct}%** mass-balance reduction; ${labResult.meetsWho24hGuideline ? 'meets' : 'exceeds'} WHO 15 µg/m³ 24-h guideline)`
+      `### Indoor Room Estimate (${labResult.roomVolumeM3} m³)\n` +
+        `- **Target filtration airflow (5 ACH):** **${labResult.requiredCadrM3H} m³/h** (${labResult.requiredCadrCfm} CFM)\n` +
+        `- **Estimated indoor PM2.5:** **${labResult.unmitigatedIndoorPm25} µg/m³** unmitigated → **${labResult.projectedIndoorPm25} µg/m³** with filtration (${labResult.netReductionPct}% steady-state estimate)`
     );
   }
 
   const deterministicReply = sections.join('\n\n');
 
-  // If GEMINI_API_KEY is configured, synthesize conversational text over the exact tool outputs
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (apiKey && (params.allowNetwork ?? true)) {
     try {
       const model = process.env.VERTEX_AI_MODEL?.trim() || 'gemini-2.5-flash';
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 6000);
-      const systemInstruction = `You are the HawaIQ Air-Pollution Intelligence Assistant.
-You MUST answer using ONLY the server-side tool results provided below.
-NON-NEGOTIABLE GUARDRAILS:
-1. NEVER invent or alter AQI readings, PM2.5/PM10 numbers, or reduction percentages. Every number you state MUST match the tool results verbatim.
-2. NEVER make medical diagnoses, prescribe medications, or claim clinical outcomes.
-3. Explicitly label exposure and indoor CADR figures as model estimates based on US EPA and mass-balance assumptions.
+      const systemInstruction = `You are HawaIQ, a calm, practical air-quality assistant.
+Answer in clear, approachable language using ONLY the server-side tool results below.
+STRICT RULES:
+1. NEVER invent or alter AQI readings, PM2.5/PM10 numbers, or reduction percentages.
+2. NEVER prescribe medications, dosages, or make clinical medical claims.
+3. Explicitly treat exposure estimates as assumptions-based calculations, not measurements.
 Tool Results:
 ${JSON.stringify(toolCalls.map((t) => ({ tool: t.toolName, summary: t.resultSummary, data: t.rawData })), null, 2)}`;
 
@@ -371,7 +450,6 @@ ${JSON.stringify(toolCalls.map((t) => ({ tool: t.toolName, summary: t.resultSumm
       if (res.ok) {
         const data = await res.json();
         const llmText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        // Verify that the LLM reply contains the exact grounded AQI or PM2.5 reading
         if (
           typeof llmText === 'string' &&
           llmText.length > 40 &&
@@ -395,13 +473,13 @@ ${JSON.stringify(toolCalls.map((t) => ({ tool: t.toolName, summary: t.resultSumm
               noMedicalClaims: true,
               groundedCalculationsOnly: true,
               disclaimer:
-                'All AQI readings and exposure estimates come from server-side tools and documented dosimetry equations. Not medical advice.',
+                'All readings and exposure estimates come from server-side tools and documented equations. Not medical advice.',
             },
           };
         }
       }
     } catch {
-      // Fallback cleanly to deterministic tool-grounded synthesis
+      // Fallback cleanly to deterministic tool-grounded reply
     }
   }
 
@@ -423,7 +501,7 @@ ${JSON.stringify(toolCalls.map((t) => ({ tool: t.toolName, summary: t.resultSumm
       noMedicalClaims: true,
       groundedCalculationsOnly: true,
       disclaimer:
-        'All AQI readings and exposure estimates come from server-side tools and documented dosimetry equations. Not medical advice.',
+        'All readings and exposure estimates come from server-side tools and documented equations. Not medical advice.',
     },
   };
 }

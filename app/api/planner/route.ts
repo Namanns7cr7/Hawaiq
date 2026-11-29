@@ -4,7 +4,7 @@ import {
   generateGroundedFamilyRoutinePlan,
   type RoutinePlannerInput,
 } from '@/lib/planner/family-routine-planner';
-import type { FamilyMemberRole, MaskGrade } from '@/lib/exposure/digital-twin';
+import type { CommuteModeId, FamilyMemberRole, MaskGrade } from '@/lib/exposure/digital-twin';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,6 +17,14 @@ const VALID_ROLES: FamilyMemberRole[] = [
   'pregnant',
 ];
 
+const VALID_COMMUTE_MODES: CommuteModeId[] = [
+  'transit-open',
+  'private-car-open',
+  'transit-ac',
+  'metro-rail',
+  'walk-cycle',
+];
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -26,10 +34,15 @@ export async function POST(req: NextRequest) {
       VALID_ROLES.includes(m as FamilyMemberRole)
     );
 
+    const rawCommute = body.constraints?.commuteMode;
+    const commuteMode: CommuteModeId = VALID_COMMUTE_MODES.includes(rawCommute)
+      ? rawCommute
+      : 'transit-ac';
+
     const constraints: RoutinePlannerInput['constraints'] = {
       schoolRun: Boolean(body.constraints?.schoolRun ?? true),
       officeCommute: Boolean(body.constraints?.officeCommute ?? true),
-      commuteMode: body.constraints?.commuteMode === 'transit-open' ? 'transit-open' : 'transit-ac',
+      commuteMode,
       outdoorExerciseMinutes: Number(body.constraints?.outdoorExerciseMinutes ?? 45),
       hasHepaPurifier: Boolean(body.constraints?.hasHepaPurifier ?? true),
       availableMask: (['none', 'cloth-surgical', 'kn95-kf94', 'n95-fit'].includes(
@@ -38,6 +51,19 @@ export async function POST(req: NextRequest) {
         ? body.constraints.availableMask
         : 'kn95-kf94') as MaskGrade,
       naturalVentilationPreferred: Boolean(body.constraints?.naturalVentilationPreferred ?? false),
+      monthlyBudgetInr: body.constraints?.monthlyBudgetInr,
+      morningRunHour:
+        typeof body.constraints?.morningRunHour === 'number'
+          ? body.constraints.morningRunHour
+          : undefined,
+      commuteHour:
+        typeof body.constraints?.commuteHour === 'number'
+          ? body.constraints.commuteHour
+          : undefined,
+      childrenCount:
+        typeof body.constraints?.childrenCount === 'number'
+          ? body.constraints.childrenCount
+          : undefined,
     };
 
     const city = await getCityPollutionSnapshot(cityId);

@@ -15,17 +15,25 @@ import {
   buildCalibratedCitySnapshot,
 } from '@/lib/aqi/cities';
 import type { CityPollutionSnapshot, TransboundaryCorridor } from '@/lib/aqi/types';
-import type { FamilyMemberRole, MaskGrade } from '@/lib/exposure/digital-twin';
+import type { CommuteModeId, FamilyMemberRole, MaskGrade } from '@/lib/exposure/digital-twin';
+
+export type BudgetBandInr = '0' | '500' | '3500' | '15000';
 
 export interface HouseholdConfig {
+  presetName?: string;
   members: FamilyMemberRole[];
+  /** Number of children represented in the household (supports "two children" etc.) */
+  childrenCount: number;
   schoolRun: boolean;
   officeCommute: boolean;
-  commuteMode: 'transit-open' | 'transit-ac';
+  commuteMode: CommuteModeId;
   outdoorExerciseMinutes: number;
+  morningRunHour: number;
+  commuteHour: number;
   hasHepaPurifier: boolean;
   availableMask: MaskGrade;
   naturalVentilationPreferred: boolean;
+  monthlyBudgetInr: BudgetBandInr;
 }
 
 interface HawaIQContextValue {
@@ -36,6 +44,8 @@ interface HawaIQContextValue {
   selectCity: (cityId: string) => void;
   refreshLiveCity: (cityId?: string) => Promise<void>;
   isRefreshing: boolean;
+  apiError: string | null;
+  lastUpdated: string | null;
   household: HouseholdConfig;
   updateHousehold: (patch: Partial<HouseholdConfig>) => void;
   toggleFamilyMember: (role: FamilyMemberRole) => void;
@@ -46,41 +56,67 @@ const INITIAL_CITIES: CityPollutionSnapshot[] = GLOBAL_CITY_SEEDS.map((seed) =>
 );
 
 const DEFAULT_HOUSEHOLD: HouseholdConfig = {
+  presetName: 'Family household',
   members: ['adult', 'child', 'senior'],
+  childrenCount: 1,
   schoolRun: true,
   officeCommute: true,
   commuteMode: 'transit-ac',
   outdoorExerciseMinutes: 45,
+  morningRunHour: 7,
+  commuteHour: 9,
   hasHepaPurifier: true,
   availableMask: 'kn95-kf94',
   naturalVentilationPreferred: false,
+  monthlyBudgetInr: '15000',
 };
 
 const HawaIQCtx = createContext<HawaIQContextValue | null>(null);
+
+function readPersisted(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key) ?? window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writePersisted(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+    window.sessionStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
 
 export function HawaIQProvider({ children }: { children: ReactNode }) {
   const [cities, setCities] = useState<CityPollutionSnapshot[]>(INITIAL_CITIES);
   const [selectedCityId, setSelectedCityId] = useState<string>('delhi');
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [household, setHousehold] = useState<HouseholdConfig>(DEFAULT_HOUSEHOLD);
+  const [hydrated, setHydrated] = useState<boolean>(false);
 
-  // Hydrate stored household preferences and fetch live AQI telemetry on mount
+  // Hydrate stored household preferences across reloads and navigation
   useEffect(() => {
-    try {
-      const savedCity = sessionStorage.getItem('hawaiq-city');
-      if (savedCity && GLOBAL_CITY_SEEDS.some((s) => s.id === savedCity)) {
-        setSelectedCityId(savedCity);
-      }
-      const savedHousehold = sessionStorage.getItem('hawaiq-household');
-      if (savedHousehold) {
+    const savedCity = readPersisted('hawaiq-city');
+    if (savedCity && GLOBAL_CITY_SEEDS.some((s) => s.id === savedCity)) {
+      setSelectedCityId(savedCity);
+    }
+    const savedHousehold = readPersisted('hawaiq-household');
+    if (savedHousehold) {
+      try {
         const parsed = JSON.parse(savedHousehold);
         if (parsed && Array.isArray(parsed.members) && parsed.members.length > 0) {
           setHousehold((prev) => ({ ...prev, ...parsed }));
         }
+      } catch {
+        // Ignore malformed cache
       }
-    } catch {
-      // Ignore storage errors
     }
+    setHydrated(true);
   }, []);
 
   const refreshLiveCity = useCallback(
@@ -89,18 +125,26 @@ export function HawaIQProvider({ children }: { children: ReactNode }) {
       setIsRefreshing(true);
       try {
         const res = await fetch(`/api/aqi?cityId=${encodeURIComponent(id)}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data.cities) && data.cities.length > 0) {
-            setCities(data.cities);
-          } else if (data.activeCity) {
-            setCities((prev) =>
-              prev.map((c) => (c.id === data.activeCity.id ? data.activeCity : c))
-            );
-          }
+        if (!res.ok) {
+          setApiError(
+            `Live air quality service returned HTTP ${res.status}. Showing calibrated regional baseline instead of live sensor readings.`
+          );
+          return;
         }
+        const data = await res.json();
+        if (Array.isArray(data.cities) && data.cities.length > 0) {
+          setCities(data.cities);
+        } else if (data.activeCity) {
+          setCities((prev) =>
+            prev.map((c) => (c.id === data.activeCity.id ? data.activeCity : c))
+          );
+        }
+        setApiError(null);
+        setLastUpdated(data.fetchedAt ?? new Date().toISOString());
       } catch {
-        // Keep calibrated snapshot on network failure
+        setApiError(
+          'Unable to reach the live air quality API right now. Showing calibrated regional baseline rather than live measurements.'
+        );
       } finally {
         setIsRefreshing(false);
       }
@@ -109,26 +153,19 @@ export function HawaIQProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
+    if (!hydrated) return;
     void refreshLiveCity(selectedCityId);
-  }, [selectedCityId, refreshLiveCity]);
+  }, [hydrated, selectedCityId, refreshLiveCity]);
 
   const selectCity = useCallback((cityId: string) => {
     setSelectedCityId(cityId);
-    try {
-      sessionStorage.setItem('hawaiq-city', cityId);
-    } catch {
-      // Ignore
-    }
+    writePersisted('hawaiq-city', cityId);
   }, []);
 
   const updateHousehold = useCallback((patch: Partial<HouseholdConfig>) => {
     setHousehold((prev) => {
       const next = { ...prev, ...patch };
-      try {
-        sessionStorage.setItem('hawaiq-household', JSON.stringify(next));
-      } catch {
-        // Ignore
-      }
+      writePersisted('hawaiq-household', JSON.stringify(next));
       return next;
     });
   }, []);
@@ -142,11 +179,7 @@ export function HawaIQProvider({ children }: { children: ReactNode }) {
           : prev.members
         : [...prev.members, role];
       const next = { ...prev, members: nextMembers };
-      try {
-        sessionStorage.setItem('hawaiq-household', JSON.stringify(next));
-      } catch {
-        // Ignore
-      }
+      writePersisted('hawaiq-household', JSON.stringify(next));
       return next;
     });
   }, []);
@@ -165,6 +198,8 @@ export function HawaIQProvider({ children }: { children: ReactNode }) {
       selectCity,
       refreshLiveCity,
       isRefreshing,
+      apiError,
+      lastUpdated,
       household,
       updateHousehold,
       toggleFamilyMember,
@@ -176,6 +211,8 @@ export function HawaIQProvider({ children }: { children: ReactNode }) {
       selectCity,
       refreshLiveCity,
       isRefreshing,
+      apiError,
+      lastUpdated,
       household,
       updateHousehold,
       toggleFamilyMember,

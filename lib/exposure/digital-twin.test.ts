@@ -73,4 +73,27 @@ describe('Exposure Digital Twin — Deterministic Respiratory Dosimetry', () => 
     expect(adultTwin.baselineTotalPm25Ug).toBeGreaterThan(toddlerTwin.baselineTotalPm25Ug);
     expect(pregnantTwin.baselineTotalPm25Ug).toBeGreaterThan(toddlerTwin.baselineTotalPm25Ug);
   });
+
+  it('tracks transport CO2 separately from personal PM2.5 exposure and lowers dose for indoor exercise', () => {
+    const outdoorEx = calculateExposureDigitalTwin(delhi, {
+      ...scenario,
+      intervention: {
+        ...scenario.intervention,
+        exerciseMode: 'outdoor',
+        commuteMode: 'walk-cycle',
+      },
+    });
+    const indoorEx = calculateExposureDigitalTwin(delhi, {
+      ...scenario,
+      intervention: {
+        ...scenario.intervention,
+        exerciseMode: 'indoor',
+        commuteMode: 'metro-rail',
+      },
+    });
+
+    expect(outdoorEx.interventionCo2GramsPerDay).toBe(0);
+    expect(indoorEx.interventionCo2GramsPerDay).toBeGreaterThan(0);
+    expect(indoorEx.interventionTotalPm25Ug).toBeLessThan(outdoorEx.interventionTotalPm25Ug);
+  });
 });

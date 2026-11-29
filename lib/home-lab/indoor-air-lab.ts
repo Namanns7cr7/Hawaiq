@@ -166,9 +166,9 @@ export function calculateHomeAirLab(input: HomeLabInput): HomeLabResult {
       evidenceGrade: 'High (Peer-Reviewed / EPA)',
       citation: 'AHAM AC-1 Standard; Barn et al. (2018) Environ. Health Perspectives.',
       howItWorks:
-        'Captures ≥99.95% of single-pass 0.3 µm particles at ${targetAch} ACH while activated carbon adsorbs traffic NO2 and volatile organic compounds.',
+        `Captures ≥99.95% of single-pass 0.3 µm particles at ${targetAch} ACH while activated carbon adsorbs traffic NO2 and volatile organic compounds.`,
       limitations:
-        'Effective only when doors and windows of the target room (${volume} m³) remain closed; operating with open windows cuts steady-state efficiency by more than half.',
+        `Effective only when doors and windows of the target room (${volume} m³) remain closed; operating with open windows cuts steady-state efficiency by more than half.`,
     },
     {
       id: 'sanctuary-envelope-plus-hepa',
@@ -182,7 +182,7 @@ export function calculateHomeAirLab(input: HomeLabInput): HomeLabResult {
       evidenceGrade: 'High (Peer-Reviewed / EPA)',
       citation: 'ASHRAE Standard 62.2; Singer et al. (2017) Indoor Air — Kitchen Hood Capture Efficiency.',
       howItWorks:
-        'CombinesEPDM window weather-stripping (cutting natural infiltration λ_v to ≤0.38 h⁻¹), exterior-vented kitchen capture during cooking, and oversized H13 HEPA filtration (${targetAch + 2} ACH).',
+        `Combines EPDM window weather-stripping (cutting natural infiltration λ_v to ≤0.38 h⁻¹), exterior-vented kitchen capture during cooking, and oversized H13 HEPA filtration (${targetAch + 2} ACH).`,
       limitations:
         'In tightly sealed bedrooms (<0.4 ACH) occupied overnight by 2+ people, monitor indoor CO2 (<1,000 ppm) and crack an interior door to adjacent filtered rooms.',
     },

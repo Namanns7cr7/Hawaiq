@@ -66,4 +66,30 @@ describe('AI Family Routine Planner — Profile Adaptation & Forecast Grounding'
     expect(delhiPlan.ventilationWindow.recommended).toBe(false);
     expect(stockholmPlan.ventilationWindow.recommended).toBe(true);
   });
+
+  it('orders schedule blocks chronologically and tailors Delhi student ₹500 budget directives', () => {
+    const plan = buildDeterministicFamilyRoutinePlan(delhi, {
+      cityId: 'delhi',
+      members: ['adult'],
+      constraints: {
+        schoolRun: false,
+        officeCommute: true,
+        commuteMode: 'transit-open',
+        outdoorExerciseMinutes: 45,
+        hasHepaPurifier: false,
+        availableMask: 'n95-fit',
+        naturalVentilationPreferred: true,
+        monthlyBudgetInr: '500',
+        morningRunHour: 7,
+        commuteHour: 9,
+      },
+    });
+
+    for (let i = 1; i < plan.scheduleBlocks.length; i++) {
+      expect(plan.scheduleBlocks[i].hourStart).toBeGreaterThanOrEqual(
+        plan.scheduleBlocks[i - 1].hourStart
+      );
+    }
+    expect(plan.memberDirectives[0].keyDirective).toContain('₹500/month budget');
+  });
 });

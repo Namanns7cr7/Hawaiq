@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCityPollutionSnapshot } from '@/lib/aqi/live-service';
 import {
   calculateExposureDigitalTwin,
+  type CommuteModeId,
   type FamilyMemberRole,
   type MaskGrade,
   type TwinScenarioInput,
@@ -9,19 +10,35 @@ import {
 
 export const dynamic = 'force-dynamic';
 
+const VALID_COMMUTE: CommuteModeId[] = [
+  'transit-open',
+  'private-car-open',
+  'transit-ac',
+  'metro-rail',
+  'walk-cycle',
+];
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const cityId = typeof body.cityId === 'string' ? body.cityId : 'delhi';
     const profile: FamilyMemberRole = body.profile ?? 'adult';
 
+    const bCommute = VALID_COMMUTE.includes(body.baseline?.commuteMode)
+      ? body.baseline.commuteMode
+      : 'transit-open';
+    const iCommute = VALID_COMMUTE.includes(body.intervention?.commuteMode)
+      ? body.intervention.commuteMode
+      : 'metro-rail';
+
     const input: TwinScenarioInput = {
       profile,
       baseline: {
         outdoorExerciseHour: Number(body.baseline?.outdoorExerciseHour ?? 7),
         outdoorExerciseDurationHours: Number(body.baseline?.outdoorExerciseDurationHours ?? 1),
+        exerciseMode: body.baseline?.exerciseMode === 'indoor' ? 'indoor' : 'outdoor',
         commuteHoursPerDay: Number(body.baseline?.commuteHoursPerDay ?? 2),
-        commuteMode: body.baseline?.commuteMode === 'transit-ac' ? 'transit-ac' : 'transit-open',
+        commuteMode: bCommute,
         commuteMask: (body.baseline?.commuteMask ?? 'none') as MaskGrade,
         homeVentilation:
           body.baseline?.homeVentilation === 'home-closed-windows'
@@ -32,8 +49,9 @@ export async function POST(req: NextRequest) {
       intervention: {
         outdoorExerciseHour: Number(body.intervention?.outdoorExerciseHour ?? 15),
         outdoorExerciseDurationHours: Number(body.intervention?.outdoorExerciseDurationHours ?? 1),
+        exerciseMode: body.intervention?.exerciseMode === 'indoor' ? 'indoor' : 'outdoor',
         commuteHoursPerDay: Number(body.intervention?.commuteHoursPerDay ?? 2),
-        commuteMode: body.intervention?.commuteMode === 'transit-open' ? 'transit-open' : 'transit-ac',
+        commuteMode: iCommute,
         commuteMask: (body.intervention?.commuteMask ?? 'kn95-kf94') as MaskGrade,
         homeVentilation:
           body.intervention?.homeVentilation === 'home-open-windows'

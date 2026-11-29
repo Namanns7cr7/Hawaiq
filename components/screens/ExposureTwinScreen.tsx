@@ -3,18 +3,18 @@
 /**
  * Screen 3 — Exposure Digital Twin
  *
- * Interactive Before (Baseline Routine) vs After (HawaIQ Intervention Routine)
- * respiratory dosimetry simulator.
- * Uses deterministic equations from `lib/exposure/digital-twin.ts` and US EPA
- * Exposure Factors Handbook Chapter 6 inhalation rates.
+ * Interactive before-and-after comparison of estimated daily inhaled PM2.5 & PM10
+ * alongside separate transport carbon emissions (g CO₂e/day), using documented
+ * US EPA inhalation rates and Chen & Zhao infiltration factors.
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowRight,
   BookOpen,
   CheckCircle2,
+  Info,
   RotateCcw,
   ShieldCheck,
   Sliders,
@@ -24,6 +24,8 @@ import {
   FAMILY_PROFILES,
   MASK_EFFICIENCY,
   calculateExposureDigitalTwin,
+  type CommuteModeId,
+  type ExerciseMode,
   type FamilyMemberRole,
   type MaskGrade,
   type TwinScenarioInput,
@@ -34,24 +36,47 @@ export function ExposureTwinScreen() {
   const { cities, selectedCity, selectCity } = useHawaIQ();
   const [profile, setProfile] = useState<FamilyMemberRole>('adult');
 
+  // Cleanest daylight hour for the active city
+  const cleanestHour = useMemo(() => {
+    let bestH = 14;
+    let minPm = Infinity;
+    for (let h = 6; h <= 18; h++) {
+      const pt = selectedCity.hourly[h];
+      if (pt && pt.pm25 < minPm) {
+        minPm = pt.pm25;
+        bestH = h;
+      }
+    }
+    return bestH;
+  }, [selectedCity.hourly]);
+
   // Baseline ("Before") routine controls
   const [baseExHour, setBaseExHour] = useState<number>(7);
   const [baseExDur, setBaseExDur] = useState<number>(1);
+  const [baseExMode, setBaseExMode] = useState<ExerciseMode>('outdoor');
   const [baseCommuteHrs, setBaseCommuteHrs] = useState<number>(2);
-  const [baseCommuteMode, setBaseCommuteMode] = useState<'transit-open' | 'transit-ac'>('transit-open');
+  const [baseCommuteMode, setBaseCommuteMode] = useState<CommuteModeId>('private-car-open');
   const [baseMask, setBaseMask] = useState<MaskGrade>('none');
   const [baseVent, setBaseVent] = useState<'home-open-windows' | 'home-closed-windows'>('home-open-windows');
   const [baseHepa, setBaseHepa] = useState<boolean>(false);
 
   // Intervention ("After") routine controls
-  const [intExHour, setIntExHour] = useState<number>(15);
+  const [intExHour, setIntExHour] = useState<number>(cleanestHour);
   const [intExDur, setIntExDur] = useState<number>(1);
+  const [intExMode, setIntExMode] = useState<ExerciseMode>(
+    selectedCity.aqi > 150 ? 'indoor' : 'outdoor'
+  );
   const [intCommuteHrs, setIntCommuteHrs] = useState<number>(2);
-  const [intCommuteMode, setIntCommuteMode] = useState<'transit-open' | 'transit-ac'>('transit-ac');
+  const [intCommuteMode, setIntCommuteMode] = useState<CommuteModeId>('metro-rail');
   const [intMask, setIntMask] = useState<MaskGrade>('kn95-kf94');
   const [intVent, setIntVent] = useState<'home-open-windows' | 'home-closed-windows'>('home-closed-windows');
   const [intHepa, setIntHepa] = useState<boolean>(true);
   const [hepaEffPct, setHepaEffPct] = useState<number>(68);
+
+  useEffect(() => {
+    setIntExHour(cleanestHour);
+    setIntExMode(selectedCity.aqi > 150 ? 'indoor' : 'outdoor');
+  }, [selectedCity.id, cleanestHour, selectedCity.aqi]);
 
   const scenarioInput: TwinScenarioInput = useMemo(
     () => ({
@@ -59,6 +84,7 @@ export function ExposureTwinScreen() {
       baseline: {
         outdoorExerciseHour: baseExHour,
         outdoorExerciseDurationHours: baseExDur,
+        exerciseMode: baseExMode,
         commuteHoursPerDay: baseCommuteHrs,
         commuteMode: baseCommuteMode,
         commuteMask: baseMask,
@@ -68,6 +94,7 @@ export function ExposureTwinScreen() {
       intervention: {
         outdoorExerciseHour: intExHour,
         outdoorExerciseDurationHours: intExDur,
+        exerciseMode: intExMode,
         commuteHoursPerDay: intCommuteHrs,
         commuteMode: intCommuteMode,
         commuteMask: intMask,
@@ -80,6 +107,7 @@ export function ExposureTwinScreen() {
       profile,
       baseExHour,
       baseExDur,
+      baseExMode,
       baseCommuteHrs,
       baseCommuteMode,
       baseMask,
@@ -87,6 +115,7 @@ export function ExposureTwinScreen() {
       baseHepa,
       intExHour,
       intExDur,
+      intExMode,
       intCommuteHrs,
       intCommuteMode,
       intMask,
@@ -104,16 +133,18 @@ export function ExposureTwinScreen() {
   const resetToRecommended = () => {
     setBaseExHour(7);
     setBaseExDur(1);
+    setBaseExMode('outdoor');
     setBaseCommuteHrs(2);
-    setBaseCommuteMode('transit-open');
+    setBaseCommuteMode('private-car-open');
     setBaseMask('none');
     setBaseVent('home-open-windows');
     setBaseHepa(false);
 
-    setIntExHour(15);
+    setIntExHour(cleanestHour);
     setIntExDur(1);
+    setIntExMode(selectedCity.aqi > 150 ? 'indoor' : 'outdoor');
     setIntCommuteHrs(2);
-    setIntCommuteMode('transit-ac');
+    setIntCommuteMode('metro-rail');
     setIntMask('kn95-kf94');
     setIntVent('home-closed-windows');
     setIntHepa(true);
@@ -123,21 +154,21 @@ export function ExposureTwinScreen() {
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
       {/* Header */}
-      <div className="mb-6 flex flex-col justify-between gap-4 rounded-[26px] border border-border bg-surface p-6 lg:flex-row lg:items-center">
+      <div className="mb-6 flex flex-col justify-between gap-4 rounded-2xl border border-border bg-card p-6 lg:flex-row lg:items-center">
         <div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-teal-500/30 bg-teal-500/10 px-3 py-1 font-mono text-xs font-bold text-teal">
+          <div className="inline-flex items-center gap-2 text-xs font-medium text-lime">
             <Activity className="h-3.5 w-3.5" />
-            <span>Screen 3 · Exposure Digital Twin (Deterministic Respiratory Dosimetry)</span>
+            <span>Exposure Digital Twin · {selectedCity.name}</span>
           </div>
-          <h1 className="mt-2 font-display text-2xl font-extrabold tracking-tight text-text sm:text-3xl">
-            Before &amp; After Particulate Dose Simulator — {selectedCity.name}
+          <h1 className="mt-1.5 font-display text-2xl font-extrabold tracking-tight text-text sm:text-3xl">
+            Make a few changes to your routine and see what helps
           </h1>
-          <p className="mt-1 max-w-3xl text-sm text-muted">
-            Compare cumulative 24-hour inhaled PM2.5 and PM10 mass (µg/day) between an unmitigated routine and a HawaIQ-optimized routine using documented US EPA inhalation rates.
+          <p className="mt-1 max-w-2xl text-sm text-muted">
+            Compare estimated 24-hour inhaled PM2.5 (µg/day) and transport carbon emissions (g CO₂e/day) separately using documented breathing rates and infiltration factors.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <label htmlFor="twin-city-select" className="sr-only">
             Select City
           </label>
@@ -145,7 +176,7 @@ export function ExposureTwinScreen() {
             id="twin-city-select"
             value={selectedCity.id}
             onChange={(e) => selectCity(e.target.value)}
-            className="rounded-xl border border-border bg-[#091812] px-3.5 py-2.5 text-xs font-bold text-white"
+            className="w-full max-w-full rounded-xl border border-border bg-[#0b131b] px-3.5 py-2 text-xs font-semibold text-slate-100 sm:w-auto"
           >
             {cities.map((c) => (
               <option key={c.id} value={c.id}>
@@ -157,19 +188,17 @@ export function ExposureTwinScreen() {
           <button
             type="button"
             onClick={resetToRecommended}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface2 px-3.5 py-2.5 text-xs font-bold text-text hover:border-lime"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface2 px-3.5 py-2 text-xs font-semibold text-text hover:border-white/25"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            <span>Reset Preset</span>
+            <span>Reset</span>
           </button>
         </div>
       </div>
 
-      {/* Family Member Physiological Profile Bar */}
+      {/* Who is this simulation for? */}
       <div className="mb-6 flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-surface2 p-3">
-        <span className="mr-2 font-mono text-xs font-bold uppercase tracking-wider text-muted">
-          Physiological Subject:
-        </span>
+        <span className="mr-2 text-xs font-semibold text-muted">Person:</span>
         {(Object.keys(FAMILY_PROFILES) as FamilyMemberRole[]).map((r) => {
           const meta = FAMILY_PROFILES[r];
           const active = profile === r;
@@ -179,10 +208,10 @@ export function ExposureTwinScreen() {
               type="button"
               data-testid={`twin-profile-${r}`}
               onClick={() => setProfile(r)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                 active
-                  ? 'bg-lime text-[#06140e] shadow-glow-lime'
-                  : 'border border-border bg-surface text-muted hover:text-text'
+                  ? 'bg-lime text-[#07150f]'
+                  : 'border border-border bg-card text-muted hover:text-text'
               }`}
             >
               {meta.label} ({meta.ageRange})
@@ -191,95 +220,111 @@ export function ExposureTwinScreen() {
         })}
       </div>
 
-      {/* Top 4 Headline Dosimetry Comparison KPI Cards */}
+      {/* Headline Comparison Metrics */}
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <GlassCard className="p-5" hoverEffect={false}>
-          <div className="font-mono text-xs font-bold uppercase text-rose">
-            Before (Baseline Routine)
+        <GlassCard className="p-5">
+          <div className="font-mono text-[11px] font-semibold uppercase text-rose">
+            Before (Baseline)
           </div>
           <div
             data-testid="twin-baseline-dose"
             className="mt-2 font-display text-3xl font-extrabold text-rose"
           >
-            {result.baselineTotalPm25Ug} <span className="text-base font-semibold">µg/day</span>
+            {result.baselineTotalPm25Ug} <span className="text-sm font-medium">µg/day</span>
           </div>
           <div className="mt-1 font-mono text-xs text-muted">
-            Inhaled PM2.5 · {result.whoDoseMultipleBefore}× WHO reference dose ({result.profile.whoReferenceDoseUgPerDay} µg)
+            PM2.5 inhaled · {result.whoDoseMultipleBefore}× WHO reference ({result.profile.whoReferenceDoseUgPerDay} µg)
           </div>
           <div className="mt-1 font-mono text-[11px] text-muted">
-            PM10: {result.baselineTotalPm10Ug} µg/day · Peak hr: {result.baselinePeakHourlyUg} µg
+            PM10: {result.baselineTotalPm10Ug} µg/day
           </div>
         </GlassCard>
 
-        <GlassCard className="p-5" hoverEffect={false}>
-          <div className="font-mono text-xs font-bold uppercase text-lime">
-            After (HawaIQ Intervention)
+        <GlassCard className="p-5">
+          <div className="font-mono text-[11px] font-semibold uppercase text-lime">
+            After (Adjusted Routine)
           </div>
           <div
             data-testid="twin-intervention-dose"
             className="mt-2 font-display text-3xl font-extrabold text-lime"
           >
-            {result.interventionTotalPm25Ug} <span className="text-base font-semibold">µg/day</span>
+            {result.interventionTotalPm25Ug} <span className="text-sm font-medium">µg/day</span>
           </div>
           <div className="mt-1 font-mono text-xs text-muted">
-            Inhaled PM2.5 · {result.whoDoseMultipleAfter}× WHO reference dose ({result.profile.whoReferenceDoseUgPerDay} µg)
+            PM2.5 inhaled · {result.whoDoseMultipleAfter}× WHO reference ({result.profile.whoReferenceDoseUgPerDay} µg)
           </div>
           <div className="mt-1 font-mono text-[11px] text-muted">
-            PM10: {result.interventionTotalPm10Ug} µg/day · Peak hr: {result.interventionPeakHourlyUg} µg
+            PM10: {result.interventionTotalPm10Ug} µg/day
           </div>
         </GlassCard>
 
-        <GlassCard className="p-5" hoverEffect={false}>
-          <div className="font-mono text-xs font-bold uppercase text-teal">
-            Deterministic Dose Avoided
+        <GlassCard className="p-5">
+          <div className="font-mono text-[11px] font-semibold uppercase text-blue">
+            Estimated PM2.5 Reduction
           </div>
           <div
             data-testid="twin-reduction-pct"
-            className="mt-2 font-display text-3xl font-extrabold text-teal"
+            className="mt-2 font-display text-3xl font-extrabold text-text"
           >
             −{result.reductionPct}%
           </div>
-          <div className="mt-1 font-mono text-xs text-text">
-            <strong>{result.avoidedPm25Ug} µg/day</strong> PM2.5 prevented from reaching lungs
+          <div className="mt-1 font-mono text-xs text-muted">
+            <strong className="text-text">{result.avoidedPm25Ug} µg/day</strong> less inhaled PM2.5
           </div>
           <div className="mt-1 font-mono text-[11px] text-muted">
-            Effective mean PM2.5: {result.baselineEffectiveMeanPm25} → {result.interventionEffectiveMeanPm25} µg/m³
+            Mean exposure: {result.baselineEffectiveMeanPm25} → {result.interventionEffectiveMeanPm25} µg/m³
           </div>
         </GlassCard>
 
-        <GlassCard className="p-5" hoverEffect={false}>
-          <div className="font-mono text-xs font-bold uppercase text-amber">
-            Mass-Exposure Reference
+        <GlassCard data-testid="co2-comparison-card" className="p-5">
+          <div className="font-mono text-[11px] font-semibold uppercase text-amber">
+            Separate Metric: Transport CO₂
           </div>
           <div className="mt-2 flex items-baseline gap-2 font-display text-2xl font-extrabold text-amber">
-            <span>{result.baselineCigaretteEquivalent}</span>
+            <span>{result.baselineCo2GramsPerDay}</span>
             <ArrowRight className="h-4 w-4 text-muted" />
-            <span className="text-lime">{result.interventionCigaretteEquivalent}</span>
-            <span className="text-xs font-normal text-muted">cig. eq/day</span>
+            <span className="text-lime">{result.interventionCo2GramsPerDay}</span>
+            <span className="text-xs font-normal text-muted">g CO₂e/day</span>
           </div>
           <div className="mt-1 text-[11px] leading-snug text-muted">
-            Berkeley Earth 22 µg/m³ mass-equivalence heuristic (illustrative mass comparison only, not a clinical metric).
+            Tracked independently from PM2.5 exposure: zero-tailpipe cycling/walking can still yield high personal PM2.5 inhalation along busy roads.
           </div>
         </GlassCard>
       </div>
 
-      {/* Main Studio Grid: Side-by-Side Before & After Parameter Controls + 24h Dosimetry Chart */}
+      {/* Controls & Chart */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left 6 Cols: Baseline vs Intervention Controls */}
+        {/* Left 6 Cols: Before vs After Controls */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-6">
-          {/* Baseline ("Before") Column */}
-          <GlassCard className="border-rose-500/30 p-5" hoverEffect={false}>
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-xs font-extrabold uppercase text-rose">
-                Baseline Routine (Before)
+          {/* Baseline */}
+          <GlassCard className="p-5">
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <span className="font-mono text-xs font-bold uppercase text-rose">
+                Current / Baseline
               </span>
               <Sliders className="h-4 w-4 text-rose" />
             </div>
 
             <div className="mt-4 space-y-3.5 text-xs">
               <div>
-                <div className="mb-1 flex justify-between font-semibold text-muted">
-                  <label htmlFor="base-ex-hour">Outdoor Walk / Exercise Start</label>
+                <label htmlFor="base-exercise-mode" className="mb-1 block font-medium text-muted">
+                  Exercise Setting
+                </label>
+                <select
+                  id="base-exercise-mode"
+                  data-testid="base-exercise-mode"
+                  value={baseExMode}
+                  onChange={(e) => setBaseExMode(e.target.value as ExerciseMode)}
+                  className="w-full rounded-xl border border-border bg-[#0b131b] px-2.5 py-2 text-xs font-semibold text-slate-100"
+                >
+                  <option value="outdoor">Outdoor Exercise (Park / Street)</option>
+                  <option value="indoor">Indoor Exercise (Home / Gym)</option>
+                </select>
+              </div>
+
+              <div>
+                <div className="mb-1 flex justify-between font-medium text-muted">
+                  <label htmlFor="base-ex-hour">Exercise Start Hour</label>
                   <span className="font-mono text-rose">{String(baseExHour).padStart(2, '0')}:00</span>
                 </div>
                 <input
@@ -295,8 +340,8 @@ export function ExposureTwinScreen() {
               </div>
 
               <div>
-                <div className="mb-1 flex justify-between font-semibold text-muted">
-                  <label htmlFor="base-ex-dur">Outdoor Exercise Duration</label>
+                <div className="mb-1 flex justify-between font-medium text-muted">
+                  <label htmlFor="base-ex-dur">Exercise Duration</label>
                   <span className="font-mono text-rose">{baseExDur} h</span>
                 </div>
                 <input
@@ -311,31 +356,33 @@ export function ExposureTwinScreen() {
               </div>
 
               <div>
-                <label htmlFor="base-commute-mode" className="mb-1 block font-semibold text-muted">
-                  Commute Microenvironment ({baseCommuteHrs}h/day)
+                <label htmlFor="base-commute-mode" className="mb-1 block font-medium text-muted">
+                  Commute Mode ({baseCommuteHrs}h/day)
                 </label>
                 <select
                   id="base-commute-mode"
+                  data-testid="base-commute-mode"
                   value={baseCommuteMode}
-                  onChange={(e) =>
-                    setBaseCommuteMode(e.target.value as 'transit-open' | 'transit-ac')
-                  }
-                  className="w-full rounded-xl border border-border bg-[#091812] px-2.5 py-2 text-xs font-bold text-white"
+                  onChange={(e) => setBaseCommuteMode(e.target.value as CommuteModeId)}
+                  className="w-full rounded-xl border border-border bg-[#0b131b] px-2.5 py-2 text-xs font-semibold text-slate-100"
                 >
-                  <option value="transit-open">Open Roadway Transit (1.10× F_inf)</option>
-                  <option value="transit-ac">AC Recirculated Cabin (0.42× F_inf)</option>
+                  <option value="private-car-open">Private Car — Windows Open (1.05× PM2.5 · 170 g CO₂/km)</option>
+                  <option value="transit-open">Open Bus / Auto (1.10× PM2.5 · 68 g CO₂/km)</option>
+                  <option value="transit-ac">Private Car — AC Recirculate (0.42× PM2.5 · 185 g CO₂/km)</option>
+                  <option value="metro-rail">Enclosed Metro / Rail (0.38× PM2.5 · 28 g CO₂/km)</option>
+                  <option value="walk-cycle">Cycling / Walking on Road (1.00× PM2.5 · 0 g CO₂/km)</option>
                 </select>
               </div>
 
               <div>
-                <label htmlFor="base-mask" className="mb-1 block font-semibold text-muted">
-                  Baseline Commute Mask
+                <label htmlFor="base-mask" className="mb-1 block font-medium text-muted">
+                  Commute Mask
                 </label>
                 <select
                   id="base-mask"
                   value={baseMask}
                   onChange={(e) => setBaseMask(e.target.value as MaskGrade)}
-                  className="w-full rounded-xl border border-border bg-[#091812] px-2.5 py-2 text-xs font-bold text-white"
+                  className="w-full rounded-xl border border-border bg-[#0b131b] px-2.5 py-2 text-xs font-semibold text-slate-100"
                 >
                   {Object.entries(MASK_EFFICIENCY).map(([k, v]) => (
                     <option key={k} value={k}>
@@ -346,8 +393,8 @@ export function ExposureTwinScreen() {
               </div>
 
               <div>
-                <label htmlFor="base-vent" className="mb-1 block font-semibold text-muted">
-                  Home Window State
+                <label htmlFor="base-vent" className="mb-1 block font-medium text-muted">
+                  Home Windows
                 </label>
                 <select
                   id="base-vent"
@@ -355,15 +402,15 @@ export function ExposureTwinScreen() {
                   onChange={(e) =>
                     setBaseVent(e.target.value as 'home-open-windows' | 'home-closed-windows')
                   }
-                  className="w-full rounded-xl border border-border bg-[#091812] px-2.5 py-2 text-xs font-bold text-white"
+                  className="w-full rounded-xl border border-border bg-[#0b131b] px-2.5 py-2 text-xs font-semibold text-slate-100"
                 >
-                  <option value="home-open-windows">Windows Open (0.82× penetration)</option>
-                  <option value="home-closed-windows">Windows Closed (0.52× penetration)</option>
+                  <option value="home-open-windows">Windows Open (0.82×)</option>
+                  <option value="home-closed-windows">Windows Closed (0.52×)</option>
                 </select>
               </div>
 
               <label className="flex cursor-pointer items-center justify-between rounded-xl border border-border bg-surface2 p-2.5">
-                <span className="font-semibold text-text">Indoor HEPA Purifier Active</span>
+                <span className="font-medium text-text">Indoor HEPA Purifier</span>
                 <input
                   type="checkbox"
                   checked={baseHepa}
@@ -374,19 +421,35 @@ export function ExposureTwinScreen() {
             </div>
           </GlassCard>
 
-          {/* Intervention ("After") Column */}
-          <GlassCard className="border-emerald-500/40 p-5" hoverEffect={false}>
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-xs font-extrabold uppercase text-lime">
-                HawaIQ Routine (After)
+          {/* Intervention */}
+          <GlassCard className="p-5">
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <span className="font-mono text-xs font-bold uppercase text-lime">
+                Adjusted Routine
               </span>
               <CheckCircle2 className="h-4 w-4 text-lime" />
             </div>
 
             <div className="mt-4 space-y-3.5 text-xs">
               <div>
-                <div className="mb-1 flex justify-between font-semibold text-muted">
-                  <label htmlFor="int-ex-hour">Shifted Exercise Start Hour</label>
+                <label htmlFor="int-exercise-mode" className="mb-1 block font-medium text-muted">
+                  Exercise Setting
+                </label>
+                <select
+                  id="int-exercise-mode"
+                  data-testid="int-exercise-mode"
+                  value={intExMode}
+                  onChange={(e) => setIntExMode(e.target.value as ExerciseMode)}
+                  className="w-full rounded-xl border border-border bg-[#0b131b] px-2.5 py-2 text-xs font-semibold text-slate-100"
+                >
+                  <option value="indoor">Indoor Exercise (Home / Gym)</option>
+                  <option value="outdoor">Outdoor Exercise (Park / Street)</option>
+                </select>
+              </div>
+
+              <div>
+                <div className="mb-1 flex justify-between font-medium text-muted">
+                  <label htmlFor="int-ex-hour">Exercise Start Hour</label>
                   <span className="font-mono text-lime">{String(intExHour).padStart(2, '0')}:00</span>
                 </div>
                 <input
@@ -397,13 +460,13 @@ export function ExposureTwinScreen() {
                   max={23}
                   value={intExHour}
                   onChange={(e) => setIntExHour(Number(e.target.value))}
-                  className="w-full accent-emerald-400"
+                  className="w-full accent-teal-400"
                 />
               </div>
 
               <div>
-                <div className="mb-1 flex justify-between font-semibold text-muted">
-                  <label htmlFor="int-ex-dur">Outdoor Exercise Duration</label>
+                <div className="mb-1 flex justify-between font-medium text-muted">
+                  <label htmlFor="int-ex-dur">Exercise Duration</label>
                   <span className="font-mono text-lime">{intExDur} h</span>
                 </div>
                 <input
@@ -413,37 +476,39 @@ export function ExposureTwinScreen() {
                   max={3}
                   value={intExDur}
                   onChange={(e) => setIntExDur(Number(e.target.value))}
-                  className="w-full accent-emerald-400"
+                  className="w-full accent-teal-400"
                 />
               </div>
 
               <div>
-                <label htmlFor="int-commute-mode" className="mb-1 block font-semibold text-muted">
-                  Protected Commute Mode ({intCommuteHrs}h/day)
+                <label htmlFor="int-commute-mode" className="mb-1 block font-medium text-muted">
+                  Commute Mode ({intCommuteHrs}h/day)
                 </label>
                 <select
                   id="int-commute-mode"
+                  data-testid="int-commute-mode"
                   value={intCommuteMode}
-                  onChange={(e) =>
-                    setIntCommuteMode(e.target.value as 'transit-open' | 'transit-ac')
-                  }
-                  className="w-full rounded-xl border border-border bg-[#091812] px-2.5 py-2 text-xs font-bold text-white"
+                  onChange={(e) => setIntCommuteMode(e.target.value as CommuteModeId)}
+                  className="w-full rounded-xl border border-border bg-[#0b131b] px-2.5 py-2 text-xs font-semibold text-slate-100"
                 >
-                  <option value="transit-ac">AC Recirculated Cabin (0.42× F_inf)</option>
-                  <option value="transit-open">Open Roadway Transit (1.10× F_inf)</option>
+                  <option value="metro-rail">Enclosed Metro / Rail (0.38× PM2.5 · 28 g CO₂/km)</option>
+                  <option value="transit-ac">Private Car — AC Recirculate (0.42× PM2.5 · 185 g CO₂/km)</option>
+                  <option value="transit-open">Open Bus / Auto (1.10× PM2.5 · 68 g CO₂/km)</option>
+                  <option value="private-car-open">Private Car — Windows Open (1.05× PM2.5 · 170 g CO₂/km)</option>
+                  <option value="walk-cycle">Cycling / Walking on Road (1.00× PM2.5 · 0 g CO₂/km)</option>
                 </select>
               </div>
 
               <div>
-                <label htmlFor="int-mask" className="mb-1 block font-semibold text-muted">
-                  Intervention Respirator Grade
+                <label htmlFor="int-mask" className="mb-1 block font-medium text-muted">
+                  Commute Mask
                 </label>
                 <select
                   id="int-mask"
                   data-testid="int-mask-select"
                   value={intMask}
                   onChange={(e) => setIntMask(e.target.value as MaskGrade)}
-                  className="w-full rounded-xl border border-border bg-[#091812] px-2.5 py-2 text-xs font-bold text-white"
+                  className="w-full rounded-xl border border-border bg-[#0b131b] px-2.5 py-2 text-xs font-semibold text-slate-100"
                 >
                   {Object.entries(MASK_EFFICIENCY).map(([k, v]) => (
                     <option key={k} value={k}>
@@ -454,8 +519,8 @@ export function ExposureTwinScreen() {
               </div>
 
               <div>
-                <label htmlFor="int-vent" className="mb-1 block font-semibold text-muted">
-                  Home Envelope Management
+                <label htmlFor="int-vent" className="mb-1 block font-medium text-muted">
+                  Home Windows
                 </label>
                 <select
                   id="int-vent"
@@ -463,37 +528,37 @@ export function ExposureTwinScreen() {
                   onChange={(e) =>
                     setIntVent(e.target.value as 'home-open-windows' | 'home-closed-windows')
                   }
-                  className="w-full rounded-xl border border-border bg-[#091812] px-2.5 py-2 text-xs font-bold text-white"
+                  className="w-full rounded-xl border border-border bg-[#0b131b] px-2.5 py-2 text-xs font-semibold text-slate-100"
                 >
-                  <option value="home-closed-windows">Windows Sealed During Peaks (0.52×)</option>
+                  <option value="home-closed-windows">Windows Closed During Peaks (0.52×)</option>
                   <option value="home-open-windows">Windows Open (0.82×)</option>
                 </select>
               </div>
 
               <label className="flex cursor-pointer items-center justify-between rounded-xl border border-border bg-surface2 p-2.5">
-                <span className="font-semibold text-text">HEPA Sanctuary Active ({hepaEffPct}%)</span>
+                <span className="font-medium text-text">Indoor HEPA Purifier ({hepaEffPct}%)</span>
                 <input
                   type="checkbox"
                   data-testid="int-hepa-checkbox"
                   checked={intHepa}
                   onChange={(e) => setIntHepa(e.target.checked)}
-                  className="h-4 w-4 accent-emerald-400"
+                  className="h-4 w-4 accent-teal-400"
                 />
               </label>
             </div>
           </GlassCard>
         </div>
 
-        {/* Right 6 Cols: 24-Hour Hourly Inhaled Dose Chart & Documented Assumptions */}
+        {/* Right 6 Cols: Hourly Chart & Visible Assumptions */}
         <div className="flex flex-col gap-5 lg:col-span-6">
-          <GlassCard className="p-5 sm:p-6" hoverEffect={false}>
+          <GlassCard className="p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-display text-base font-bold text-text">
-                  Hourly Inhaled PM2.5 Dose Trajectory (µg/hour)
+                  Hourly inhaled PM2.5 comparison (µg/hour)
                 </h2>
                 <p className="text-xs text-muted">
-                  Rose bars = Baseline routine · Emerald bars = HawaIQ intervention routine
+                  Before vs After across all 24 hours
                 </p>
               </div>
               <div className="flex items-center gap-3 font-mono text-xs">
@@ -521,14 +586,8 @@ export function ExposureTwinScreen() {
                     className="flex h-full flex-col justify-end"
                   >
                     <div className="relative flex h-full w-full items-end gap-px">
-                      <div
-                        className="w-1/2 rounded-t bg-rose/80"
-                        style={{ height: `${bPct}%` }}
-                      />
-                      <div
-                        className="w-1/2 rounded-t bg-lime"
-                        style={{ height: `${aPct}%` }}
-                      />
+                      <div className="w-1/2 rounded-t bg-rose/80" style={{ height: `${bPct}%` }} />
+                      <div className="w-1/2 rounded-t bg-lime" style={{ height: `${aPct}%` }} />
                     </div>
                     <span className="mt-1 text-center font-mono text-[9px] text-muted">
                       {h.hour % 3 === 0 ? String(h.hour).padStart(2, '0') : ''}
@@ -537,16 +596,22 @@ export function ExposureTwinScreen() {
                 );
               })}
             </div>
+
+            <div className="mt-4 flex items-start gap-2 rounded-xl border border-border bg-surface2 p-3 text-xs text-muted">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber" />
+              <span>
+                <strong className="text-text">Why exposure ≠ carbon emissions:</strong> Walking or cycling produces 0 g CO₂e, but heavy breathing next to traffic can increase personal PM2.5 inhalation compared with an enclosed metro ({result.interventionCo2GramsPerDay} g CO₂e/day).
+              </span>
+            </div>
           </GlassCard>
 
-          {/* Documented Mathematical Formula & Assumptions Ledger */}
-          <GlassCard className="p-5 sm:p-6" hoverEffect={false}>
+          <GlassCard className="p-5 sm:p-6">
             <div className="flex items-center gap-2 font-display text-base font-bold text-text">
               <BookOpen className="h-4 w-4 text-lime" />
-              <span>Documented Dosimetry Equation &amp; Scientific Assumptions</span>
+              <span>Model Formula &amp; Documented Assumptions</span>
             </div>
-            <div className="mt-3 rounded-xl border border-border bg-[#05100c] p-3 font-mono text-xs text-emerald-300">
-              Dose_PM2.5 (µg) = Σ [ C_ambient(t) × F_infiltration(env) × (1 − η_mask) × (1 − η_HEPA) × V_E(role, activity) × Δt ]
+            <div className="mt-3 rounded-xl border border-border bg-[#070f17] p-3 font-mono text-xs text-teal-300">
+              Dose_PM2.5 (µg) = Σ [ C_ambient(t) × F_inf(env) × (1 − η_mask) × (1 − η_HEPA) × V_E(profile, activity) × Δt ]
             </div>
             <ul className="mt-3.5 space-y-2 text-xs text-muted">
               {result.assumptions.map((a, idx) => (

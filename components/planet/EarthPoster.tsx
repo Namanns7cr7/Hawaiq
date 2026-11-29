@@ -58,7 +58,7 @@ export function EarthPoster({
     : `radial-gradient(circle at ${sx}% ${sy}%, #000 0%, #000 ${Math.round(30 + (90 - Math.abs(dLon)) * 0.35)}%, transparent ${Math.round(62 + (90 - Math.abs(dLon)) * 0.35)}%)`;
 
   return (
-    <div aria-hidden="true" data-earth-poster className="relative" style={{ width: size, aspectRatio: '1' }}>
+    <div aria-hidden="true" data-earth-poster className="relative" style={{ width: size, maxWidth: '88%', maxHeight: '88%', aspectRatio: '1' }}>
       <div
         className="absolute -inset-[7%] rounded-full"
         style={{

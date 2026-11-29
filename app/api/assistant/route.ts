@@ -33,11 +33,13 @@ export async function POST(req: NextRequest) {
 
     const cityId = typeof body.cityId === 'string' ? body.cityId : 'delhi';
     const profile = (body.profile ?? undefined) as FamilyMemberRole | undefined;
+    const budgetInr = typeof body.budgetInr === 'string' ? body.budgetInr : undefined;
 
     const response = await runHawaIQAssistant({
       message,
       cityId,
       profile,
+      budgetInr,
     });
 
     return NextResponse.json(response);

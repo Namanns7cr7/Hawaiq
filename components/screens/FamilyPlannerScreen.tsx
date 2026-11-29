@@ -1,17 +1,19 @@
 'use client';
 
 /**
- * Screen 2 — AI Family Routine Planner
+ * Screen 2 — Daily Planner
  *
- * Generates personalized, profile-adaptive daily plans grounded in the active
- * city's 24-hour pollution trajectory and household practical constraints.
- * Changing family profiles (Toddler, School Child, Working Adult, Senior,
- * Asthmatic, Expectant Mother) dynamically adapts outdoor windows, exertion
- * ceilings, respirator grades, and inhaled PM2.5 reduction estimates.
+ * Builds practical, personalized daily schedules grounded in the active city's
+ * 24-hour forecast and household constraints, including quick presets for:
+ *  - Family with 2 children & older adult
+ *  - Delhi student (7 AM run, 9 AM commute, ₹500 budget)
  */
 
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import {
+  ArrowRight,
+  Bot,
   CalendarClock,
   CheckCircle2,
   Clock,
@@ -21,12 +23,11 @@ import {
   Wind,
 } from 'lucide-react';
 import { GlassCard } from '@/components/GlassCard';
-import { TactileCard } from '@/components/physics';
-import { LivingEarth } from '@/components/planet/LivingEarth';
-import { getAqiBand, smogFromPm25, vitalityFromAqi } from '@/lib/aqi/epa';
+import { getAqiBand } from '@/lib/aqi/epa';
 import {
   FAMILY_PROFILES,
   MASK_EFFICIENCY,
+  type CommuteModeId,
   type FamilyMemberRole,
   type MaskGrade,
 } from '@/lib/exposure/digital-twin';
@@ -34,7 +35,7 @@ import {
   buildDeterministicFamilyRoutinePlan,
   type FamilyRoutinePlan,
 } from '@/lib/planner/family-routine-planner';
-import { useHawaIQ } from '@/lib/hawaiq-context';
+import { useHawaIQ, type BudgetBandInr } from '@/lib/hawaiq-context';
 
 const ALL_ROLES: FamilyMemberRole[] = [
   'toddler',
@@ -64,6 +65,10 @@ export function FamilyPlannerScreen() {
           hasHepaPurifier: household.hasHepaPurifier,
           availableMask: household.availableMask,
           naturalVentilationPreferred: household.naturalVentilationPreferred,
+          monthlyBudgetInr: household.monthlyBudgetInr,
+          morningRunHour: household.morningRunHour,
+          commuteHour: household.commuteHour,
+          childrenCount: household.childrenCount,
         },
       }),
     [selectedCity, household]
@@ -75,6 +80,44 @@ export function FamilyPlannerScreen() {
       : deterministicPlan;
 
   const band = getAqiBand(selectedCity.aqi);
+
+  const applyFamilyWithTwoChildrenPreset = () => {
+    setAiPlanOverride(null);
+    updateHousehold({
+      presetName: 'Family (2 children + older adult)',
+      members: ['toddler', 'child', 'adult', 'senior'],
+      childrenCount: 2,
+      schoolRun: true,
+      officeCommute: true,
+      commuteMode: 'transit-ac',
+      outdoorExerciseMinutes: 45,
+      morningRunHour: 7,
+      commuteHour: 8,
+      hasHepaPurifier: true,
+      availableMask: 'kn95-kf94',
+      monthlyBudgetInr: '15000',
+    });
+  };
+
+  const applyDelhiStudentPreset = () => {
+    setAiPlanOverride(null);
+    selectCity('delhi');
+    updateHousehold({
+      presetName: 'Delhi Student (₹500/mo budget)',
+      members: ['adult'],
+      childrenCount: 0,
+      schoolRun: false,
+      officeCommute: true,
+      commuteMode: 'transit-open',
+      outdoorExerciseMinutes: 45,
+      morningRunHour: 7,
+      commuteHour: 9,
+      hasHepaPurifier: false,
+      availableMask: 'n95-fit',
+      naturalVentilationPreferred: true,
+      monthlyBudgetInr: '500',
+    });
+  };
 
   const handleSynthesizeWithGemini = async () => {
     setIsGeneratingAi(true);
@@ -93,6 +136,10 @@ export function FamilyPlannerScreen() {
             hasHepaPurifier: household.hasHepaPurifier,
             availableMask: household.availableMask,
             naturalVentilationPreferred: household.naturalVentilationPreferred,
+            monthlyBudgetInr: household.monthlyBudgetInr,
+            morningRunHour: household.morningRunHour,
+            commuteHour: household.commuteHour,
+            childrenCount: household.childrenCount,
           },
         }),
       });
@@ -107,51 +154,77 @@ export function FamilyPlannerScreen() {
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
-      {/* Header Banner */}
-      <div className="mb-6 flex flex-col justify-between gap-4 rounded-[26px] border border-border bg-surface p-6 lg:flex-row lg:items-center">
+      {/* Header */}
+      <div className="mb-6 flex flex-col justify-between gap-4 rounded-2xl border border-border bg-card p-6 lg:flex-row lg:items-center">
         <div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-mono text-xs font-bold text-lime">
+          <div className="inline-flex items-center gap-2 text-xs font-medium text-lime">
             <CalendarClock className="h-3.5 w-3.5" />
-            <span>Screen 2 · AI Family Routine Planner</span>
+            <span>Daily Routine Planner · {selectedCity.name}</span>
           </div>
-          <h1 className="mt-2 font-display text-2xl font-extrabold tracking-tight text-text sm:text-3xl">
-            Personalized Daily Air-Quality Plan — {selectedCity.name}
+          <h1 className="mt-1.5 font-display text-2xl font-extrabold tracking-tight text-text sm:text-3xl">
+            Plan today around {selectedCity.name}’s air
           </h1>
-          <p className="mt-1 max-w-3xl text-sm text-muted">
-            Adapts hour-by-hour activity windows, commute filtration, and indoor sanctuary timing to each family member’s respiratory physiology and {selectedCity.name}’s 24-hour boundary-layer forecast.
+          <p className="mt-1 max-w-2xl text-sm text-muted">
+            Adjust who is in your household, your commute, and your budget. The timeline updates using {selectedCity.name}’s 24-hour forecast.
           </p>
+
+          {/* Quick Real-World Presets */}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-muted">Quick presets:</span>
+            <button
+              type="button"
+              data-testid="preset-delhi-student"
+              onClick={applyDelhiStudentPreset}
+              className="rounded-lg border border-border bg-surface2 px-3 py-1.5 text-xs font-semibold text-text transition-colors hover:border-lime"
+            >
+              Delhi Student (7 AM run · ₹500 budget)
+            </button>
+            <button
+              type="button"
+              data-testid="preset-family-kids"
+              onClick={applyFamilyWithTwoChildrenPreset}
+              className="rounded-lg border border-border bg-surface2 px-3 py-1.5 text-xs font-semibold text-text transition-colors hover:border-lime"
+            >
+              Family (2 children + older adult)
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             data-testid="synthesize-gemini-plan-btn"
             onClick={() => void handleSynthesizeWithGemini()}
             disabled={isGeneratingAi}
-            className="inline-flex items-center gap-2 rounded-xl bg-lime px-4 py-2.5 text-xs font-extrabold text-[#06140e] shadow-glow-lime transition-transform hover:-translate-y-0.5 disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-xl bg-lime px-4 py-2.5 text-xs font-bold text-[#07150f] transition-opacity hover:opacity-90 disabled:opacity-60"
           >
             <Sparkles className="h-4 w-4" />
-            <span>{isGeneratingAi ? 'Synthesizing Grounded Plan…' : 'Refresh Grounded AI Plan'}</span>
+            <span>{isGeneratingAi ? 'Updating plan…' : 'Refresh AI summary'}</span>
           </button>
+          <Link
+            href="/assistant"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface2 px-3.5 py-2.5 text-xs font-semibold text-text hover:border-white/25"
+          >
+            <Bot className="h-4 w-4 text-lime" />
+            <span>Ask Assistant</span>
+            <ArrowRight className="h-3.5 w-3.5 text-muted" />
+          </Link>
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left 4 Columns: Family Profile Roster, Constraints & Compact 3D Planet */}
+        {/* Left 4 Cols: Household Profiles & Constraints */}
         <div className="flex flex-col gap-5 lg:col-span-4">
-          <GlassCard className="p-5" hoverEffect={false}>
+          <GlassCard className="p-5">
             <div className="flex items-center justify-between">
               <h2 className="flex items-center gap-2 font-display text-base font-bold text-text">
                 <Users className="h-4 w-4 text-lime" />
-                <span>1. Household Family Profiles</span>
+                <span>Who are we planning for?</span>
               </h2>
-              <span className="font-mono text-xs text-lime">
+              <span className="font-mono text-xs text-muted">
                 {household.members.length} selected
               </span>
             </div>
-            <p className="mt-1 text-xs text-muted">
-              Toggle family members to see how the daily plan and inhaled dose directives adapt.
-            </p>
 
             <div className="mt-3.5 grid grid-cols-1 gap-2" role="group" aria-label="Family member profiles">
               {ALL_ROLES.map((role) => {
@@ -167,22 +240,22 @@ export function FamilyPlannerScreen() {
                       setAiPlanOverride(null);
                       toggleFamilyMember(role);
                     }}
-                    className={`flex items-start justify-between gap-3 rounded-xl border p-3 text-left transition-all ${
+                    className={`flex items-start justify-between gap-3 rounded-xl border p-3 text-left transition-colors ${
                       active
-                        ? 'border-lime bg-lime/15 text-text'
-                        : 'border-border bg-surface2 text-muted hover:border-white/25 hover:text-text'
+                        ? 'border-white/25 bg-white/10 text-text'
+                        : 'border-border bg-surface2 text-muted hover:border-white/15 hover:text-text'
                     }`}
                   >
                     <div>
-                      <div className="text-xs font-bold text-text">
+                      <div className="text-xs font-semibold text-text">
                         {meta.label}{' '}
                         <span className="font-mono text-[10.5px] text-muted">({meta.ageRange})</span>
                       </div>
                       <div className="mt-0.5 text-[11px] leading-snug text-muted">{meta.description}</div>
                     </div>
                     <span
-                      className={`mt-0.5 rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
-                        active ? 'bg-lime text-[#06140e]' : 'bg-white/10 text-muted'
+                      className={`mt-0.5 shrink-0 rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                        active ? 'bg-lime text-[#07150f]' : 'bg-white/10 text-muted'
                       }`}
                     >
                       {active ? 'Active' : 'Add'}
@@ -193,15 +266,15 @@ export function FamilyPlannerScreen() {
             </div>
           </GlassCard>
 
-          {/* Practical Constraints Controls */}
-          <GlassCard className="p-5" hoverEffect={false}>
+          {/* Practical Constraints */}
+          <GlassCard className="p-5">
             <h2 className="font-display text-base font-bold text-text">
-              2. Routine &amp; Equipment Constraints
+              Routine &amp; budget constraints
             </h2>
             <div className="mt-4 space-y-3.5 text-xs">
               <div>
-                <label htmlFor="planner-city" className="mb-1 block font-semibold text-muted">
-                  Location / City Forecast
+                <label htmlFor="planner-city" className="mb-1 block font-medium text-muted">
+                  City
                 </label>
                 <select
                   id="planner-city"
@@ -210,7 +283,7 @@ export function FamilyPlannerScreen() {
                     setAiPlanOverride(null);
                     selectCity(e.target.value);
                   }}
-                  className="w-full rounded-xl border border-border bg-[#091812] px-3 py-2.5 text-xs font-bold text-white"
+                  className="w-full rounded-xl border border-border bg-[#0b131b] px-3 py-2 text-xs font-semibold text-slate-100"
                 >
                   {cities.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -218,6 +291,74 @@ export function FamilyPlannerScreen() {
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <label htmlFor="planner-budget" className="mb-1 block font-medium text-muted">
+                  Monthly air-protection budget
+                </label>
+                <select
+                  id="planner-budget"
+                  data-testid="planner-budget-select"
+                  value={household.monthlyBudgetInr}
+                  onChange={(e) => {
+                    const b = e.target.value as BudgetBandInr;
+                    setAiPlanOverride(null);
+                    updateHousehold({
+                      monthlyBudgetInr: b,
+                      hasHepaPurifier: b === '15000',
+                    });
+                  }}
+                  className="w-full rounded-xl border border-border bg-[#0b131b] px-3 py-2 text-xs font-semibold text-slate-100"
+                >
+                  <option value="0">₹0 / Free habits only (timing + sealing)</option>
+                  <option value="500">₹500 / Student budget (reusable N95 mask + timing)</option>
+                  <option value="3500">₹3,500 / DIY box-fan filter + masks</option>
+                  <option value="15000">₹15,000+ / Room HEPA purifier + masks</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor="planner-run-hour" className="mb-1 block font-medium text-muted">
+                    Usual run / walk hour
+                  </label>
+                  <select
+                    id="planner-run-hour"
+                    value={household.morningRunHour}
+                    onChange={(e) => {
+                      setAiPlanOverride(null);
+                      updateHousehold({ morningRunHour: Number(e.target.value) });
+                    }}
+                    className="w-full rounded-xl border border-border bg-[#0b131b] px-2.5 py-2 text-xs font-semibold text-slate-100"
+                  >
+                    {[5, 6, 7, 8, 9, 15, 17, 18, 19].map((h) => (
+                      <option key={h} value={h}>
+                        {String(h).padStart(2, '0')}:00
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="planner-commute-hour" className="mb-1 block font-medium text-muted">
+                    Morning commute hour
+                  </label>
+                  <select
+                    id="planner-commute-hour"
+                    value={household.commuteHour}
+                    onChange={(e) => {
+                      setAiPlanOverride(null);
+                      updateHousehold({ commuteHour: Number(e.target.value) });
+                    }}
+                    className="w-full rounded-xl border border-border bg-[#0b131b] px-2.5 py-2 text-xs font-semibold text-slate-100"
+                  >
+                    {[7, 8, 9, 10, 11].map((h) => (
+                      <option key={h} value={h}>
+                        {String(h).padStart(2, '0')}:00
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -229,9 +370,9 @@ export function FamilyPlannerScreen() {
                       setAiPlanOverride(null);
                       updateHousehold({ schoolRun: e.target.checked });
                     }}
-                    className="accent-emerald-400"
+                    className="accent-teal-400"
                   />
-                  <span className="font-semibold text-text">07:30 School Run</span>
+                  <span className="font-medium text-text">School drop-off</span>
                 </label>
                 <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-border bg-surface2 p-2.5">
                   <input
@@ -241,15 +382,15 @@ export function FamilyPlannerScreen() {
                       setAiPlanOverride(null);
                       updateHousehold({ officeCommute: e.target.checked });
                     }}
-                    className="accent-emerald-400"
+                    className="accent-teal-400"
                   />
-                  <span className="font-semibold text-text">08:30 Work Commute</span>
+                  <span className="font-medium text-text">Work / College</span>
                 </label>
               </div>
 
               <div>
-                <label htmlFor="planner-commute-mode" className="mb-1 block font-semibold text-muted">
-                  Primary Commute Mode
+                <label htmlFor="planner-commute-mode" className="mb-1 block font-medium text-muted">
+                  Commute mode
                 </label>
                 <select
                   id="planner-commute-mode"
@@ -257,19 +398,20 @@ export function FamilyPlannerScreen() {
                   onChange={(e) => {
                     setAiPlanOverride(null);
                     updateHousehold({
-                      commuteMode: e.target.value as 'transit-open' | 'transit-ac',
+                      commuteMode: e.target.value as CommuteModeId,
                     });
                   }}
-                  className="w-full rounded-xl border border-border bg-[#091812] px-3 py-2 text-xs font-bold text-white"
+                  className="w-full rounded-xl border border-border bg-[#0b131b] px-3 py-2 text-xs font-semibold text-slate-100"
                 >
-                  <option value="transit-ac">Enclosed Metro / Car AC Recirculate (0.42× infiltration)</option>
-                  <option value="transit-open">Open Auto / Bus / Two-Wheeler / Walk (1.10× infiltration)</option>
+                  <option value="metro-rail">Enclosed Metro / Rail</option>
+                  <option value="transit-ac">Car AC Recirculate</option>
+                  <option value="transit-open">Open Bus / Auto / Two-Wheeler</option>
                 </select>
               </div>
 
               <div>
-                <label htmlFor="planner-mask" className="mb-1 block font-semibold text-muted">
-                  Available Respiratory Mask Grade
+                <label htmlFor="planner-mask" className="mb-1 block font-medium text-muted">
+                  Mask available
                 </label>
                 <select
                   id="planner-mask"
@@ -278,38 +420,18 @@ export function FamilyPlannerScreen() {
                     setAiPlanOverride(null);
                     updateHousehold({ availableMask: e.target.value as MaskGrade });
                   }}
-                  className="w-full rounded-xl border border-border bg-[#091812] px-3 py-2 text-xs font-bold text-white"
+                  className="w-full rounded-xl border border-border bg-[#0b131b] px-3 py-2 text-xs font-semibold text-slate-100"
                 >
                   {Object.entries(MASK_EFFICIENCY).map(([k, v]) => (
                     <option key={k} value={k}>
-                      {v.label} ({Math.round(v.pm25Reduction * 100)}% PM2.5 filtration)
+                      {v.label}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div>
-                <div className="mb-1 flex justify-between font-semibold text-muted">
-                  <label htmlFor="planner-exercise-mins">Target Outdoor Walk / Exercise</label>
-                  <span className="font-mono text-lime">{household.outdoorExerciseMinutes} mins</span>
-                </div>
-                <input
-                  id="planner-exercise-mins"
-                  type="range"
-                  min={0}
-                  max={120}
-                  step={15}
-                  value={household.outdoorExerciseMinutes}
-                  onChange={(e) => {
-                    setAiPlanOverride(null);
-                    updateHousehold({ outdoorExerciseMinutes: Number(e.target.value) });
-                  }}
-                  className="w-full accent-emerald-400"
-                />
-              </div>
-
               <label className="flex cursor-pointer items-center justify-between rounded-xl border border-border bg-surface2 p-3">
-                <span className="font-semibold text-text">Bedroom / Living Room HEPA Purifier</span>
+                <span className="font-medium text-text">HEPA purifier at home</span>
                 <input
                   type="checkbox"
                   checked={household.hasHepaPurifier}
@@ -317,95 +439,70 @@ export function FamilyPlannerScreen() {
                     setAiPlanOverride(null);
                     updateHousehold({ hasHepaPurifier: e.target.checked });
                   }}
-                  className="h-4 w-4 accent-emerald-400"
+                  className="h-4 w-4 accent-teal-400"
                 />
               </label>
             </div>
           </GlassCard>
-
-          {/* Compact 3D Planet Snapshot */}
-          <GlassCard className="p-4 text-center" hoverEffect={false}>
-            <div className="flex items-center justify-between text-xs font-bold text-muted">
-              <span>{selectedCity.name} Atmospheric State</span>
-              <span style={{ color: band.color }}>AQI {selectedCity.aqi}</span>
-            </div>
-            <div className="mx-auto my-2 h-40 w-40 overflow-hidden rounded-full">
-              <LivingEarth
-                className="h-full w-full"
-                cities={cities}
-                selectedCityId={selectedCity.id}
-                layer="aqi"
-                interactive={false}
-                zoomable={false}
-                vitality={vitalityFromAqi(selectedCity.aqi)}
-                smog={smogFromPm25(selectedCity.pm25)}
-                background="#050e0b"
-              />
-            </div>
-            <p className="text-[11px] text-muted">
-              Safest daylight trough: <strong className="text-lime">{activePlan.safestDaylightWindow.startLabel}–{activePlan.safestDaylightWindow.endLabel}</strong> ({activePlan.safestDaylightWindow.meanPm25} µg/m³)
-            </p>
-          </GlassCard>
         </div>
 
-        {/* Right 8 Columns: Grounded Plan Output, Member Directives & 6 Hour-by-Hour Blocks */}
+        {/* Right 8 Cols: Grounded Daily Plan */}
         <div className="flex flex-col gap-5 lg:col-span-8">
-          {/* Executive Plan Summary Card */}
-          <GlassCard className="p-6" hoverEffect={false}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] font-bold text-lime">
-                Engine: {activePlan.modelEngine} · Grounded in {selectedCity.source.label}
+          <GlassCard className="p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+              <span>
+                Grounded in {selectedCity.source.label} · Budget: ₹{household.monthlyBudgetInr}/mo
               </span>
-              <span className="font-mono text-xs text-muted">
-                PM2.5 {activePlan.currentPm25} µg/m³ ({activePlan.whoMultiple}× WHO 24h)
+              <span className="font-mono font-semibold" style={{ color: band.color }}>
+                AQI {activePlan.currentAqi} · PM2.5 {activePlan.currentPm25} µg/m³ ({activePlan.whoMultiple}× WHO)
               </span>
             </div>
 
             <h2
               data-testid="planner-headline"
-              className="mt-3 font-display text-xl font-extrabold text-text sm:text-2xl"
+              className="mt-2 font-display text-xl font-extrabold text-text sm:text-2xl"
             >
               {activePlan.summaryHeadline}
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-muted">{activePlan.summaryNarrative}</p>
 
-            {/* Safest Window vs Peak Hazard Window vs Ventilation Protocol */}
+            {/* 3 Key Windows */}
             <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-3.5">
-                <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase text-lime">
-                  <CheckCircle2 className="h-4 w-4" />
-                  <span>Safest Outdoor Window</span>
+              <div className="rounded-xl border border-border bg-surface2 p-3.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-lime">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>Cleanest daylight hours</span>
                 </div>
-                <div className="mt-1 font-display text-xl font-extrabold text-text">
+                <div className="mt-1 font-display text-lg font-bold text-text">
                   {activePlan.safestDaylightWindow.startLabel} – {activePlan.safestDaylightWindow.endLabel}
                 </div>
-                <div className="mt-0.5 font-mono text-xs text-emerald-300">
+                <div className="mt-0.5 font-mono text-xs text-muted">
                   PM2.5 {activePlan.safestDaylightWindow.meanPm25} µg/m³ · AQI {activePlan.safestDaylightWindow.meanAqi}
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-3.5">
-                <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase text-rose">
-                  <ShieldAlert className="h-4 w-4" />
-                  <span>Inversion Peak to Avoid</span>
+              <div className="rounded-xl border border-border bg-surface2 p-3.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-rose">
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  <span>Peak hours to avoid</span>
                 </div>
-                <div className="mt-1 font-display text-xl font-extrabold text-text">
+                <div className="mt-1 font-display text-lg font-bold text-text">
                   {activePlan.peakHazardWindow.startLabel} – {activePlan.peakHazardWindow.endLabel}
                 </div>
-                <div className="mt-0.5 font-mono text-xs text-rose-300">
+                <div className="mt-0.5 font-mono text-xs text-muted">
                   Peak PM2.5 {activePlan.peakHazardWindow.peakPm25} µg/m³ · AQI {activePlan.peakHazardWindow.peakAqi}
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-border bg-surface2 p-3.5">
-                <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase text-teal">
-                  <Wind className="h-4 w-4" />
-                  <span>Window Ventilation</span>
+              <div className="rounded-xl border border-border bg-surface2 p-3.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-blue">
+                  <Wind className="h-3.5 w-3.5" />
+                  <span>Window ventilation</span>
                 </div>
-                <div className="mt-1 font-display text-base font-extrabold text-text">
+                <div className="mt-1 font-display text-base font-bold text-text">
                   {activePlan.ventilationWindow.recommended
                     ? `${activePlan.ventilationWindow.durationMinutes} min at ${activePlan.ventilationWindow.windowLabel}`
-                    : 'Keep Sealed Today'}
+                    : 'Keep windows closed'}
                 </div>
                 <div className="mt-0.5 text-[11px] leading-snug text-muted">
                   {activePlan.ventilationWindow.instruction}
@@ -414,30 +511,30 @@ export function FamilyPlannerScreen() {
             </div>
           </GlassCard>
 
-          {/* Per-Member Personalized Directives */}
+          {/* Guidance for Each Person */}
           <div>
             <h3 className="mb-3 font-display text-lg font-bold text-text">
-              Per-Member Respiratory Directives ({activePlan.memberDirectives.length} Active Profiles)
+              Guidance for each person ({activePlan.memberDirectives.length})
             </h3>
             <div
               data-testid="member-directives-grid"
               className="grid grid-cols-1 gap-3.5 md:grid-cols-2"
             >
               {activePlan.memberDirectives.map((dir) => (
-                <TactileCard
+                <div
                   key={dir.role}
                   data-testid={`directive-card-${dir.role}`}
-                  className="rounded-2xl border border-border bg-surface p-4"
+                  className="rounded-2xl border border-border bg-card p-4"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <span className="font-display text-base font-extrabold text-text">
+                      <span className="font-display text-base font-bold text-text">
                         {dir.label}
                       </span>
                       <span className="ml-2 font-mono text-xs text-muted">({dir.ageRange})</span>
                     </div>
-                    <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 font-mono text-xs font-extrabold text-lime">
-                      −{dir.estimatedReductionPct}% Dose
+                    <span className="rounded-md bg-surface2 px-2 py-0.5 font-mono text-xs font-bold text-lime">
+                      Est. −{dir.estimatedReductionPct}% dose
                     </span>
                   </div>
 
@@ -445,65 +542,63 @@ export function FamilyPlannerScreen() {
 
                   <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl border border-border bg-surface2 p-2.5 font-mono text-[11px]">
                     <div>
-                      <div className="text-[10px] text-muted">Best Window</div>
-                      <div className="font-bold text-lime">{dir.bestOutdoorWindow}</div>
+                      <div className="text-[10px] text-muted">Best window</div>
+                      <div className="font-semibold text-text">{dir.bestOutdoorWindow}</div>
                     </div>
                     <div>
-                      <div className="text-[10px] text-muted">Max Outdoor</div>
-                      <div className="font-bold text-text">{dir.maxRecommendedOutdoorMinutes} mins</div>
+                      <div className="text-[10px] text-muted">Outdoor cap</div>
+                      <div className="font-semibold text-text">{dir.maxRecommendedOutdoorMinutes} min</div>
                     </div>
                     <div>
-                      <div className="text-[10px] text-muted">Inhaled PM2.5</div>
-                      <div className="font-bold text-text">
+                      <div className="text-[10px] text-muted">Est. PM2.5</div>
+                      <div className="font-semibold text-text">
                         {dir.estimatedBaselineDoseUg} → {dir.estimatedPlannedDoseUg} µg
                       </div>
                     </div>
                   </div>
-                </TactileCard>
+                </div>
               ))}
             </div>
           </div>
 
-          {/* 6 Hour-by-Hour Grounded Schedule Blocks */}
-          <GlassCard className="p-5 sm:p-6" hoverEffect={false}>
+          {/* Chronological 24-Hour Timeline */}
+          <GlassCard className="p-5 sm:p-6">
             <h3 className="font-display text-lg font-bold text-text">
-              24-Hour Grounded Household Timeline
+              Today’s activity timeline
             </h3>
             <p className="text-xs text-muted">
-              Every time block is computed directly from {selectedCity.name}’s hourly PM2.5 and planetary boundary-layer forecast.
+              Ordered chronologically using {selectedCity.name}’s hourly PM2.5 forecast.
             </p>
 
             <div className="mt-4 space-y-3" data-testid="schedule-blocks-list">
               {activePlan.scheduleBlocks.map((blk) => (
                 <div
                   key={blk.id}
-                  className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-surface2 p-4 sm:flex-row sm:items-center"
+                  className="rounded-xl border border-border bg-surface2 p-4"
                 >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-0.5 font-mono text-xs font-bold text-white">
-                        <Clock className="h-3 w-3 text-lime" />
-                        {blk.timeWindow}
-                      </span>
-                      <span
-                        className="rounded-lg px-2 py-0.5 font-mono text-xs font-bold"
-                        style={{
-                          backgroundColor: `${blk.forecastBandColor}22`,
-                          color: blk.forecastBandColor,
-                        }}
-                      >
-                        AQI {blk.forecastAqi} · PM2.5 {blk.forecastPm25} µg/m³
-                      </span>
-                      <span className="rounded-lg border border-border px-2 py-0.5 font-mono text-[11px] font-semibold text-teal">
-                        {blk.locationAction}
-                      </span>
-                    </div>
-                    <h4 className="font-display text-base font-bold text-text">{blk.title}</h4>
-                    <p className="text-xs leading-relaxed text-muted">{blk.rationale}</p>
-                    <div className="pt-1 font-mono text-[11px] text-muted">
-                      Applies to: <strong className="text-text">{blk.targetMemberLabels.join(', ')}</strong> · Mask:{' '}
-                      <strong className="text-lime">{blk.maskRecommendation}</strong>
-                    </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5 font-mono text-xs font-semibold text-white">
+                      <Clock className="h-3 w-3 text-lime" />
+                      {blk.timeWindow}
+                    </span>
+                    <span
+                      className="rounded-md px-2 py-0.5 font-mono text-xs font-semibold"
+                      style={{
+                        backgroundColor: `${blk.forecastBandColor}22`,
+                        color: blk.forecastBandColor,
+                      }}
+                    >
+                      AQI {blk.forecastAqi} · PM2.5 {blk.forecastPm25} µg/m³
+                    </span>
+                    <span className="rounded-md border border-border px-2 py-0.5 text-[11px] font-medium text-muted">
+                      {blk.locationAction}
+                    </span>
+                  </div>
+                  <h4 className="mt-2 font-display text-base font-bold text-text">{blk.title}</h4>
+                  <p className="mt-1 text-xs leading-relaxed text-muted">{blk.rationale}</p>
+                  <div className="mt-2 font-mono text-[11px] text-muted">
+                    For: <strong className="text-text">{blk.targetMemberLabels.join(', ')}</strong> · Mask:{' '}
+                    <strong className="text-text">{blk.maskRecommendation}</strong>
                   </div>
                 </div>
               ))}

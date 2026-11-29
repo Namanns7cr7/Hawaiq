@@ -2,23 +2,8 @@
  * HawaIQ Exposure Digital Twin — Deterministic Respiratory Dosimetry Engine
  *
  * Computes reproducible, transparent before-and-after inhaled PM2.5 and PM10
- * dose comparisons across a 24-hour family routine.
- *
- * Core Dosimetry Formula:
- *   Dose_i (µg) = C_ambient(t_i) × F_infiltration(env_i) × (1 - η_mask_i)
- *                 × (1 - η_purifier_i) × V_E(profile, activity_i) × Δt_i
- *
- * Documented Reference Sources:
- *  1. US EPA Exposure Factors Handbook (2011 / 2024 Chapter 6: Inhalation Rates)
- *     for age- and exertion-specific minute ventilation rates (m³/h).
- *  2. Chen & Zhao (2011) Atmospheric Environment — Indoor/outdoor particulate
- *     infiltration factors (F_inf) across building envelope & transit modes.
- *  3. NIOSH / CEN EN 149 assigned protection & real-world filtration factors
- *     for surgical, KN95/KF94, and fit-tested N95 respirators.
- *  4. Berkeley Earth (Muller & Muller, 2015) PM2.5 cigarette equivalence
- *     heuristic (22 µg/m³ 24-h exposure ≈ 1 cigarette equivalent at standard
- *     adult tidal volume — presented strictly as a mass-exposure illustration,
- *     never a medical diagnosis).
+ * dose comparisons across a 24-hour routine, while explicitly separating
+ * personal pollution exposure (µg inhaled PM2.5) from transport carbon emissions (g CO₂e).
  */
 
 import type { CityPollutionSnapshot } from '@/lib/aqi/types';
@@ -37,11 +22,23 @@ export type MicroEnvironment =
   | 'outdoor-street'
   | 'outdoor-park'
   | 'transit-open'
+  | 'private-car-open'
   | 'transit-ac'
+  | 'metro-rail'
+  | 'walk-cycle'
   | 'home-open-windows'
   | 'home-closed-windows'
   | 'school-classroom'
   | 'office-hvac';
+
+export type CommuteModeId =
+  | 'transit-open'
+  | 'private-car-open'
+  | 'transit-ac'
+  | 'metro-rail'
+  | 'walk-cycle';
+
+export type ExerciseMode = 'outdoor' | 'indoor';
 
 export type MaskGrade = 'none' | 'cloth-surgical' | 'kn95-kf94' | 'n95-fit';
 
@@ -50,18 +47,16 @@ export interface FamilyProfileMeta {
   label: string;
   ageRange: string;
   description: string;
-  /** Inhalation rate (m³/hour) by activity level — US EPA Exposure Factors Handbook */
   ventilationM3PerHour: Record<ActivityLevel, number>;
-  /** Recommended daily PM2.5 inhaled dose threshold (µg/day) based on WHO 15 µg/m³ × 24h baseline volume */
   whoReferenceDoseUgPerDay: number;
 }
 
 export const FAMILY_PROFILES: Record<FamilyMemberRole, FamilyProfileMeta> = {
   toddler: {
     role: 'toddler',
-    label: 'Toddler / Young Child',
+    label: 'Young Child',
     ageRange: '1–5 yrs',
-    description: 'Developing alveoli and higher breathing volume per kg of body mass.',
+    description: 'Higher breathing volume per kg of body mass and developing airways.',
     ventilationM3PerHour: {
       sleep: 0.24,
       rest: 0.32,
@@ -75,7 +70,7 @@ export const FAMILY_PROFILES: Record<FamilyMemberRole, FamilyProfileMeta> = {
     role: 'child',
     label: 'School-Age Child',
     ageRange: '6–14 yrs',
-    description: 'Active outdoor sports, school commutes, and playground exposure windows.',
+    description: 'Outdoor sports, school commutes, and playground hours.',
     ventilationM3PerHour: {
       sleep: 0.34,
       rest: 0.45,
@@ -87,9 +82,9 @@ export const FAMILY_PROFILES: Record<FamilyMemberRole, FamilyProfileMeta> = {
   },
   adult: {
     role: 'adult',
-    label: 'Working Adult',
+    label: 'Adult',
     ageRange: '18–60 yrs',
-    description: 'Peak rush-hour transit exposure combined with office/home microenvironments.',
+    description: 'Commuting hours combined with indoor home or office routines.',
     ventilationM3PerHour: {
       sleep: 0.42,
       rest: 0.54,
@@ -101,9 +96,9 @@ export const FAMILY_PROFILES: Record<FamilyMemberRole, FamilyProfileMeta> = {
   },
   senior: {
     role: 'senior',
-    label: 'Older Adult / Grandparent',
+    label: 'Older Adult',
     ageRange: '65+ yrs',
-    description: 'Sensitive cardiovascular and pulmonary reserve; benefits from low-PM morning walk timing.',
+    description: 'Sensitive cardiovascular and lung reserve; timing morning walks matters.',
     ventilationM3PerHour: {
       sleep: 0.38,
       rest: 0.48,
@@ -115,9 +110,9 @@ export const FAMILY_PROFILES: Record<FamilyMemberRole, FamilyProfileMeta> = {
   },
   asthmatic: {
     role: 'asthmatic',
-    label: 'Asthma / Sensitive Airways',
+    label: 'Sensitive Airways / Asthma',
     ageRange: 'Any age',
-    description: 'Hyper-responsive bronchial airways sensitive to sharp PM2.5 and NO2 spikes.',
+    description: 'Airways that react quickly to sharp PM2.5 and traffic NO2 spikes.',
     ventilationM3PerHour: {
       sleep: 0.4,
       rest: 0.52,
@@ -129,9 +124,9 @@ export const FAMILY_PROFILES: Record<FamilyMemberRole, FamilyProfileMeta> = {
   },
   pregnant: {
     role: 'pregnant',
-    label: 'Expectant Mother',
-    ageRange: 'Adult (+20% tidal volume)',
-    description: 'Physiologically elevated minute ventilation; minimizing ultrafine PM2.5 spikes is critical.',
+    label: 'Pregnant Adult',
+    ageRange: 'Adult (+20% breathing)',
+    description: 'Higher resting breathing rate increases total daily particulate uptake.',
     ventilationM3PerHour: {
       sleep: 0.5,
       rest: 0.64,
@@ -143,62 +138,95 @@ export const FAMILY_PROFILES: Record<FamilyMemberRole, FamilyProfileMeta> = {
   },
 };
 
-/** Microenvironment outdoor-to-indoor PM2.5 infiltration factor (F_inf) */
 export const MICROENVIRONMENT_FACTORS: Record<
   MicroEnvironment,
-  { label: string; pm25Infiltration: number; pm10Infiltration: number; note: string }
+  {
+    label: string;
+    pm25Infiltration: number;
+    pm10Infiltration: number;
+    co2GramsPerKm?: number;
+    defaultActivity?: ActivityLevel;
+    note: string;
+  }
 > = {
   'outdoor-street': {
     label: 'Outdoor Street / Traffic Corridor',
     pm25Infiltration: 1.15,
     pm10Infiltration: 1.25,
-    note: '1.15× urban background due to near-roadway tailpipe & brake-dust resuspension.',
+    note: '1.15× urban background due to roadside exhaust and road dust.',
   },
   'outdoor-park': {
-    label: 'Outdoor Park / Green Buffer',
+    label: 'Outdoor Park / Open Air',
     pm25Infiltration: 0.9,
     pm10Infiltration: 0.85,
-    note: '0.90× urban background away from direct arterial traffic.',
+    note: '0.90× urban background away from main arterial traffic.',
   },
   'transit-open': {
-    label: 'Open Transit (Auto / Bus / Bike / Walk)',
+    label: 'Open Transit (Bus / Auto / Two-Wheeler)',
     pm25Infiltration: 1.1,
     pm10Infiltration: 1.18,
+    co2GramsPerKm: 68,
+    defaultActivity: 'light',
     note: '1.10× ambient in roadway plume without cabin filtration.',
   },
+  'private-car-open': {
+    label: 'Private Car (Windows Open)',
+    pm25Infiltration: 1.05,
+    pm10Infiltration: 1.12,
+    co2GramsPerKm: 170,
+    defaultActivity: 'light',
+    note: '1.05× roadway exposure with high tailpipe carbon emissions.',
+  },
   'transit-ac': {
-    label: 'Enclosed Metro / Car AC Recirculate',
+    label: 'Private Car (AC Recirculate)',
     pm25Infiltration: 0.42,
     pm10Infiltration: 0.35,
-    note: '0.42× ambient with cabin recirculation and cabin filter engaged.',
+    co2GramsPerKm: 185,
+    defaultActivity: 'light',
+    note: 'Lower cabin PM2.5 (0.42×) when recirculated, but high tailpipe CO2 (~185 g/km).',
+  },
+  'metro-rail': {
+    label: 'Enclosed Metro / Rail',
+    pm25Infiltration: 0.38,
+    pm10Infiltration: 0.32,
+    co2GramsPerKm: 28,
+    defaultActivity: 'light',
+    note: 'Filtered enclosed transit (0.38× ambient PM2.5) and low per-passenger carbon (~28 g/km).',
+  },
+  'walk-cycle': {
+    label: 'Cycling / Walking Along Road',
+    pm25Infiltration: 1.0,
+    pm10Infiltration: 1.05,
+    co2GramsPerKm: 0,
+    defaultActivity: 'moderate',
+    note: '0 g CO2/km, but higher breathing rate raises personal PM2.5 dose when unmasked.',
   },
   'home-open-windows': {
-    label: 'Home (Natural Ventilation / Windows Open)',
+    label: 'Home (Windows Open)',
     pm25Infiltration: 0.82,
     pm10Infiltration: 0.72,
     note: '0.82× ambient penetration through open windows.',
   },
   'home-closed-windows': {
-    label: 'Home (Windows Closed, No Purifier)',
+    label: 'Home (Windows Closed)',
     pm25Infiltration: 0.52,
     pm10Infiltration: 0.38,
-    note: '0.52× ambient infiltration across standard residential building envelope.',
+    note: '0.52× ambient infiltration across standard residential walls and windows.',
   },
   'school-classroom': {
-    label: 'School Classroom / Campus Indoor',
+    label: 'School Classroom',
     pm25Infiltration: 0.58,
     pm10Infiltration: 0.45,
-    note: '0.58× ambient typical mixed-mode classroom infiltration.',
+    note: '0.58× ambient typical classroom infiltration.',
   },
   'office-hvac': {
-    label: 'Commercial Office (Central MERV-13 HVAC)',
+    label: 'Office (Central HVAC)',
     pm25Infiltration: 0.32,
     pm10Infiltration: 0.22,
-    note: '0.32× ambient behind central HVAC filtration.',
+    note: '0.32× ambient behind central building filtration.',
   },
 };
 
-/** Real-world particulate filtration efficiency (0..1) accounting for typical face-seal leakage */
 export const MASK_EFFICIENCY: Record<
   MaskGrade,
   { label: string; pm25Reduction: number; pm10Reduction: number; note: string }
@@ -207,63 +235,44 @@ export const MASK_EFFICIENCY: Record<
     label: 'No Mask',
     pm25Reduction: 0,
     pm10Reduction: 0,
-    note: '0% respiratory filtration.',
+    note: '0% particulate filtration.',
   },
   'cloth-surgical': {
     label: 'Cloth / Loose Surgical Mask',
     pm25Reduction: 0.32,
     pm10Reduction: 0.48,
-    note: '32% effective PM2.5 reduction due to edge bypass.',
+    note: '32% estimated PM2.5 reduction due to edge leakage.',
   },
   'kn95-kf94': {
-    label: 'Earloop KN95 / KF94 Respirator',
+    label: 'KN95 / KF94 Mask',
     pm25Reduction: 0.78,
     pm10Reduction: 0.86,
-    note: '78% real-world PM2.5 reduction with snug nose-wire seal.',
+    note: '78% estimated PM2.5 reduction with snug nose-clip fit.',
   },
   'n95-fit': {
     label: 'Headband N95 / FFP2 Respirator',
     pm25Reduction: 0.91,
     pm10Reduction: 0.95,
-    note: '91% real-world PM2.5 reduction (NIOSH assigned protection factor).',
+    note: '91% estimated PM2.5 reduction (NIOSH assigned protection factor).',
   },
 };
 
-export interface RoutineSlotConfig {
-  id: string;
-  label: string;
-  startHour: number;
-  durationHours: number;
-  environment: MicroEnvironment;
-  activity: ActivityLevel;
-  mask: MaskGrade;
-  /** 0..0.85 reduction when an indoor HEPA purifier is running in that room */
-  hepaReduction: number;
+export interface TwinRoutineConfig {
+  outdoorExerciseHour: number;
+  outdoorExerciseDurationHours: number;
+  exerciseMode?: ExerciseMode;
+  commuteHoursPerDay: number;
+  commuteMode: CommuteModeId;
+  commuteMask: MaskGrade;
+  homeVentilation: 'home-open-windows' | 'home-closed-windows';
+  homeHepaActive: boolean;
+  hepaRoomEfficiency?: number;
 }
 
 export interface TwinScenarioInput {
   profile: FamilyMemberRole;
-  /** Baseline ("Before") routine parameters */
-  baseline: {
-    outdoorExerciseHour: number;
-    outdoorExerciseDurationHours: number;
-    commuteHoursPerDay: number;
-    commuteMode: 'transit-open' | 'transit-ac';
-    commuteMask: MaskGrade;
-    homeVentilation: 'home-open-windows' | 'home-closed-windows';
-    homeHepaActive: boolean;
-  };
-  /** Intervention ("After") routine parameters */
-  intervention: {
-    outdoorExerciseHour: number;
-    outdoorExerciseDurationHours: number;
-    commuteHoursPerDay: number;
-    commuteMode: 'transit-open' | 'transit-ac';
-    commuteMask: MaskGrade;
-    homeVentilation: 'home-open-windows' | 'home-closed-windows';
-    homeHepaActive: boolean;
-    hepaRoomEfficiency?: number;
-  };
+  baseline: TwinRoutineConfig;
+  intervention: TwinRoutineConfig;
 }
 
 export interface HourlyTwinBreakdown {
@@ -292,7 +301,8 @@ export interface DigitalTwinComparisonResult {
   interventionPeakHourlyUg: number;
   baselineEffectiveMeanPm25: number;
   interventionEffectiveMeanPm25: number;
-  /** Illustrative mass-exposure equivalent (Berkeley Earth 22 µg/m³ heuristic) */
+  baselineCo2GramsPerDay: number;
+  interventionCo2GramsPerDay: number;
   baselineCigaretteEquivalent: number;
   interventionCigaretteEquivalent: number;
   whoDoseMultipleBefore: number;
@@ -303,7 +313,7 @@ export interface DigitalTwinComparisonResult {
 
 function resolveHourState(
   hour: number,
-  cfg: TwinScenarioInput['baseline'] | TwinScenarioInput['intervention'],
+  cfg: TwinRoutineConfig,
   hepaEff: number
 ): {
   env: MicroEnvironment;
@@ -319,16 +329,26 @@ function resolveHourState(
     Array.from({ length: exDur }, (_, i) => (exStart + i) % 24).includes(hour);
 
   if (isExerciseHour) {
+    if (cfg.exerciseMode === 'indoor') {
+      return {
+        env: cfg.homeVentilation,
+        activity: 'moderate',
+        mask: 'none',
+        purifierRed: cfg.homeHepaActive ? hepaEff : 0,
+        contextLabel: cfg.homeHepaActive
+          ? 'Indoor Exercise (Filtered Room)'
+          : 'Indoor Exercise (Unfiltered Room)',
+      };
+    }
     return {
       env: 'outdoor-park',
       activity: 'moderate',
       mask: cfg.commuteMask === 'n95-fit' ? 'kn95-kf94' : 'none',
       purifierRed: 0,
-      contextLabel: 'Outdoor Exercise / Walk',
+      contextLabel: 'Outdoor Exercise',
     };
   }
 
-  // Commute hours split between morning (8:00) and evening (18:00)
   const commuteTotal = Math.max(0, Math.min(4, Math.round(cfg.commuteHoursPerDay)));
   const morningCommuteHours = Math.ceil(commuteTotal / 2);
   const eveningCommuteHours = Math.floor(commuteTotal / 2);
@@ -336,27 +356,26 @@ function resolveHourState(
   const isEveningCommute = hour >= 18 && hour < 18 + eveningCommuteHours;
 
   if (isMorningCommute || isEveningCommute) {
+    const meta = MICROENVIRONMENT_FACTORS[cfg.commuteMode];
     return {
       env: cfg.commuteMode,
-      activity: 'light',
+      activity: meta.defaultActivity ?? 'light',
       mask: cfg.commuteMask,
       purifierRed: 0,
-      contextLabel: cfg.commuteMode === 'transit-ac' ? 'AC Recirculated Commute' : 'Open Roadway Commute',
+      contextLabel: meta.label,
     };
   }
 
-  // Sleep window: 22:00 - 06:00
   if (hour >= 22 || hour < 6) {
     return {
       env: cfg.homeVentilation,
       activity: 'sleep',
       mask: 'none',
       purifierRed: cfg.homeHepaActive ? hepaEff : 0,
-      contextLabel: cfg.homeHepaActive ? 'Sleep (HEPA Sanctuary)' : 'Sleep (Unfiltered Bedroom)',
+      contextLabel: cfg.homeHepaActive ? 'Sleep (HEPA Active)' : 'Sleep (No Purifier)',
     };
   }
 
-  // Daytime indoor window (09:00 - 17:00)
   if (hour >= 9 && hour < 17) {
     return {
       env: cfg.homeVentilation,
@@ -377,8 +396,7 @@ function resolveHourState(
 }
 
 /**
- * Deterministic 24-hour Exposure Digital Twin simulation.
- * Identical inputs always yield identical outputs to 0.1 µg precision.
+ * Deterministic 24-hour Exposure Digital Twin calculation.
  */
 export function calculateExposureDigitalTwin(
   city: CityPollutionSnapshot,
@@ -386,6 +404,7 @@ export function calculateExposureDigitalTwin(
 ): DigitalTwinComparisonResult {
   const profile = FAMILY_PROFILES[input.profile] ?? FAMILY_PROFILES.adult;
   const hepaEff = Math.max(0, Math.min(0.85, input.intervention.hepaRoomEfficiency ?? 0.68));
+  const baselineHepaEff = Math.max(0, Math.min(0.85, input.baseline.hepaRoomEfficiency ?? 0.65));
 
   let baselineTotalPm25Ug = 0;
   let interventionTotalPm25Ug = 0;
@@ -404,7 +423,7 @@ export function calculateExposureDigitalTwin(
       label: `${String(hour).padStart(2, '0')}:00`,
     };
 
-    const bState = resolveHourState(hour, input.baseline, 0.65);
+    const bState = resolveHourState(hour, input.baseline, baselineHepaEff);
     const aState = resolveHourState(hour, input.intervention, hepaEff);
 
     const bEnv = MICROENVIRONMENT_FACTORS[bState.env];
@@ -460,6 +479,12 @@ export function calculateExposureDigitalTwin(
   const bMeanEff = Number((baselineEffectivePm25Sum / 24).toFixed(1));
   const aMeanEff = Number((interventionEffectivePm25Sum / 24).toFixed(1));
 
+  // Separate commute CO2 emissions estimate (assumes 16 km/h urban commute speed)
+  const bKm = Math.max(0, Math.min(4, input.baseline.commuteHoursPerDay)) * 16;
+  const aKm = Math.max(0, Math.min(4, input.intervention.commuteHoursPerDay)) * 16;
+  const bCo2PerKm = MICROENVIRONMENT_FACTORS[input.baseline.commuteMode]?.co2GramsPerKm ?? 0;
+  const aCo2PerKm = MICROENVIRONMENT_FACTORS[input.intervention.commuteMode]?.co2GramsPerKm ?? 0;
+
   return {
     cityId: city.id,
     cityName: city.name,
@@ -474,18 +499,19 @@ export function calculateExposureDigitalTwin(
     interventionPeakHourlyUg: Number(interventionPeakHourlyUg.toFixed(1)),
     baselineEffectiveMeanPm25: bMeanEff,
     interventionEffectiveMeanPm25: aMeanEff,
+    baselineCo2GramsPerDay: Math.round(bKm * bCo2PerKm),
+    interventionCo2GramsPerDay: Math.round(aKm * aCo2PerKm),
     baselineCigaretteEquivalent: Number((bMeanEff / 22).toFixed(2)),
     interventionCigaretteEquivalent: Number((aMeanEff / 22).toFixed(2)),
     whoDoseMultipleBefore: Number((bTotal / profile.whoReferenceDoseUgPerDay).toFixed(2)),
     whoDoseMultipleAfter: Number((aTotal / profile.whoReferenceDoseUgPerDay).toFixed(2)),
     hourly,
     assumptions: [
-      `Ambient hourly PM2.5 and PM10 curve anchored to ${city.name} (${city.source.label}).`,
-      `Age/role inhalation rates (${profile.label}, ${profile.ageRange}): sleep ${profile.ventilationM3PerHour.sleep} m³/h, light ${profile.ventilationM3PerHour.light} m³/h, moderate exercise ${profile.ventilationM3PerHour.moderate} m³/h (US EPA Exposure Factors Handbook Ch. 6).`,
-      `Microenvironment penetration factors (F_inf): open windows 0.82, closed windows 0.52, open transit 1.10, AC recirculated transit 0.42 (Chen & Zhao 2011).`,
-      `Respirator fit-adjusted efficiency: ${MASK_EFFICIENCY[input.intervention.commuteMask].label} (${Math.round(MASK_EFFICIENCY[input.intervention.commuteMask].pm25Reduction * 100)}% PM2.5 capture).`,
-      `Indoor HEPA filtration assumes ${Math.round(hepaEff * 100)}% steady-state room PM2.5 removal when active.`,
-      `Cigarette mass-equivalence uses Berkeley Earth's 22 µg/m³ 24-hour average heuristic for illustrative comparison only (not a clinical risk metric).`,
+      `Ambient hourly PM2.5 & PM10 profile from ${city.name} (${city.source.label}).`,
+      `Breathing rates for ${profile.label} (${profile.ageRange}): sleep ${profile.ventilationM3PerHour.sleep} m³/h, light ${profile.ventilationM3PerHour.light} m³/h, moderate exercise ${profile.ventilationM3PerHour.moderate} m³/h (US EPA Exposure Factors Handbook Ch. 6).`,
+      `Microenvironment infiltration factors: open windows 0.82×, closed windows 0.52×, open roadway 1.10×, private car AC recirculate 0.42×, enclosed metro 0.38× (Chen & Zhao 2011).`,
+      `Mask protection: ${MASK_EFFICIENCY[input.intervention.commuteMask].label} (${Math.round(MASK_EFFICIENCY[input.intervention.commuteMask].pm25Reduction * 100)}% PM2.5 capture).`,
+      `Personal exposure (µg PM2.5 inhaled) and transport carbon (g CO2e) are modeled separately: low-carbon outdoor cycling/walking still incurs roadway PM2.5 exposure if unmasked.`,
     ],
   };
 }
